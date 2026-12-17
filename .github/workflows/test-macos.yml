@@ -1,0 +1,58 @@
+name: Test macOS
+
+# macOS runners are scarce, so this runs the lowest and highest supported Python
+# on pushes to main, and on pull requests labelled `test-macos`.
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+    types: [opened, synchronize, reopened, labeled]
+
+concurrency:
+  # As in the other workflows, plus: events for other labels get their own group,
+  # so they never cancel a real run.
+  group: >-
+    ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}${{
+    github.event.action == 'labeled' && github.event.label.name != 'test-macos' && '-other-label' || '' }}
+  cancel-in-progress: true
+
+jobs:
+
+  test-macos:
+
+    if: github.event_name == 'push' || contains(github.event.pull_request.labels.*.name, 'test-macos')
+
+    runs-on: macos-latest
+
+    strategy:
+      matrix:
+        version: ["3.10.x", "3.14.x"]
+
+    steps:
+    - uses: ikalnytskyi/action-setup-postgres@v9
+      with:
+        username: unit
+        password: password
+        database: unit
+        port: 5432
+      id: postgres
+    - uses: actions/checkout@v7
+    - name: Set up Python ${{ matrix.version }}
+      uses: actions/setup-python@v7
+      with:
+        python-version: ${{ matrix.version }}
+
+    - name: Install uv
+      uses: astral-sh/setup-uv@v10.4.2
+
+    - name: Install dependencies
+      run: uv sync
+
+    - name: Test with pytest
+      env:
+        POSTGRES_DSN: postgres://unit:password@localhost:5432/unit
+      run: |
+        uv run pytest
