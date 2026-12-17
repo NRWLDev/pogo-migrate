@@ -133,7 +133,7 @@ addopts = [
     "-p no:logging",
 ]
 env = [
-    "D:POSTGRES_DSN=postgres://unit:password@localhost:5435/unit",
+    "D:POSTGRES_DSN=postgres://unit:password@localhost:5437/unit",
 ]
 filterwarnings = [
     "ignore:.*pogo_core.*:FutureWarning",
