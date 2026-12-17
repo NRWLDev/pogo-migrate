@@ -47,7 +47,7 @@ R = t.TypeVar("R")
 
 def handle_exceptions(
     context: Context,
-) -> t.Callable[t.Callable[P, t.Coroutine[t.Any, t.Any, R]], t.Callable[P, t.Coroutine[t.Any, t.Any, R]]]:
+) -> t.Callable[[t.Callable[P, t.Awaitable[R]]], t.Callable[P, t.Coroutine[t.Any, t.Any, R]]]:
     def inner(f: t.Callable[P, t.Awaitable[R]]) -> t.Callable[P, t.Coroutine[t.Any, t.Any, R]]:
         """Decorator to handle exceptions from migrations."""
 
@@ -521,11 +521,12 @@ def squash_(  # noqa: C901, PLR0912, PLR0915, PLR0913
         if skip:
             if (applies or rollbacks) and latest:
                 new = squash.write(applies, rollbacks, latest, depends, squashed)
-                replaced[latest.id]["new"] = new
                 if new is None:
                     # New returns None if no update would actually occur (single file squash)
                     # Unmark the migration as replaced
                     del replaced[latest.id]
+                else:
+                    replaced[latest.id]["new"] = new
                 applies = defaultdict(list)
                 rollbacks = defaultdict(list)
                 squashed = []
@@ -599,11 +600,12 @@ def squash_(  # noqa: C901, PLR0912, PLR0915, PLR0913
 
     if (applies or rollbacks) and latest:
         new = squash.write(applies, rollbacks, latest, depends, squashed)
-        replaced[latest.id]["new"] = new
         if new is None:
             # New returns None if no update would actually occur (single file squash)
             # Unmark the migration as replaced
             del replaced[latest.id]
+        else:
+            replaced[latest.id]["new"] = new
 
     for data in replaced.values():
         orig, new = data["orig"], data.get("new")
