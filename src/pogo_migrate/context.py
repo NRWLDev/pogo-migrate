@@ -41,9 +41,6 @@ def setup_logging(verbose: int = 0) -> None:
     root_logger.setLevel(VERBOSITY.get(verbose, logging.DEBUG))
 
 
-P = t.ParamSpec("P")
-
-
 @dataclass
 class Context:
     """Global context class."""
@@ -54,35 +51,35 @@ class Context:
     def __post_init__(self) -> None:
         setup_logging(self.verbose)
 
-    def _echo(self, message: str, *args: P.args, **kwargs: P.kwargs) -> None:  # noqa: ARG002
+    def _echo(self, message: str, *args: object, **kwargs: object) -> None:  # noqa: ARG002
         """Echo to the console."""
         message = message % args
         sys.stdout.write(f"{'  ' * self._indent}{message}\n")
 
-    def error(self, msg: str, *args: P.args, **kwargs: P.kwargs) -> t.Any:  # noqa: ANN401
+    def error(self, msg: str, *args: object, **kwargs: object) -> t.Any:  # noqa: ANN401
         """Echo to the console."""
         self._echo(msg, *args, **kwargs)
 
-    def warning(self, msg: str, *args: P.args, **kwargs: P.kwargs) -> t.Any:  # noqa: ANN401
+    def warning(self, msg: str, *args: object, **kwargs: object) -> t.Any:  # noqa: ANN401
         """Echo to the console for -v."""
         self.warn(msg, *args, **kwargs)
 
-    def warn(self, msg: str, *args: P.args, **kwargs: P.kwargs) -> t.Any:  # noqa: ANN401
+    def warn(self, msg: str, *args: object, **kwargs: object) -> t.Any:  # noqa: ANN401
         """Echo to the console for -v."""
         if self.verbose > Verbosity.quiet:
             self._echo(msg, *args, **kwargs)
 
-    def info(self, msg: str, *args: P.args, **kwargs: P.kwargs) -> t.Any:  # noqa: ANN401
+    def info(self, msg: str, *args: object, **kwargs: object) -> t.Any:  # noqa: ANN401
         """Echo to the console for -vv."""
         if self.verbose > Verbosity.verbose1:
             self._echo(msg, *args, **kwargs)
 
-    def debug(self, msg: str, *args: P.args, **kwargs: P.kwargs) -> t.Any:  # noqa: ANN401
+    def debug(self, msg: str, *args: object, **kwargs: object) -> t.Any:  # noqa: ANN401
         """Echo to the console for -vvv."""
         if self.verbose > Verbosity.verbose2:
             self._echo(msg, *args, **kwargs)
 
-    def exception(self, msg: str, *args: P.args, **kwargs: P.kwargs) -> t.Any:  # noqa: ANN401
+    def exception(self, msg: str, *args: object, **kwargs: object) -> t.Any:  # noqa: ANN401
         """Echo exceptions to console for -vvv."""
         self.stacktrace()
         self._echo(msg, *args, **kwargs)
