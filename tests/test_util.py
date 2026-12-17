@@ -1,5 +1,5 @@
 import string
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from unittest import mock
 
 import pytest
@@ -43,7 +43,7 @@ def test_random_string():
 def test_make_file(config, monkeypatch):
     monkeypatch.setattr(util.random, "choices", mock.Mock(return_value="rando"))
     p = util.make_file(config.migrations, "a message", ".sql")
-    datestr = datetime.now(tz=timezone.utc).date().strftime("%Y%m%d")
+    datestr = datetime.now(tz=UTC).date().strftime("%Y%m%d")
 
     assert p.stem == f"{datestr}_01_rando-a-message"
     assert p.suffix == ".sql"
@@ -52,7 +52,7 @@ def test_make_file(config, monkeypatch):
 def test_make_file_increments_counter(monkeypatch, config, migrations):
     config.migrations = migrations
     monkeypatch.setattr(util.random, "choices", mock.Mock(return_value="rando"))
-    datestr = datetime.now(tz=timezone.utc).date().strftime("%Y%m%d")
+    datestr = datetime.now(tz=UTC).date().strftime("%Y%m%d")
 
     for i in range(10):
         p = util.make_file(config.migrations, "a message", ".sql")
