@@ -29,7 +29,7 @@ jobs:
 
     strategy:
       matrix:
-        version: ["3.14.x"]
+        version: ["3.11.x", "3.14.x"]
 
     steps:
     - uses: ikalnytskyi/action-setup-postgres@v9
