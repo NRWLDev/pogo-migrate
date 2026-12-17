@@ -1,18 +1,17 @@
 ---
-version: '3'
 services:
-  pogo_postgres_unit:
+  pogo_migrate_postgres_unit:
     image: postgres:14-alpine
-    container_name: pogo-postgres-test
+    container_name: pogo-migrate-postgres-test
     ports:
-      - "5435:5432"
+      - "5437:5432"
     environment:
       POSTGRES_PASSWORD: password
       POSTGRES_USER: unit
       POSTGRES_DB: unit
     networks:
-      - pogo-unit
+      - pogo-migrate-unit
 
 
 networks:
-  pogo-unit:
+  pogo-migrate-unit:
