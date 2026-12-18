@@ -31,8 +31,9 @@ def make_file(migrations_dir: Path, message: str, extension: str) -> Path:
     datestr = datetime.now(tz=UTC).date().strftime("%Y%m%d")
     rand = random_string()
 
+    numbered = re.compile(rf"{datestr}_(\d+)_")
     current = max(
-        [int(p.name[len(datestr) + 1 :].split("_")[0]) for p in Path(migrations_dir).glob(f"{datestr}_*")],
+        [int(m[1]) for p in Path(migrations_dir).glob(f"{datestr}_*") if (m := numbered.match(p.name))],
         default=0,
     )
 

@@ -1,6 +1,7 @@
 import asyncio
 import importlib.metadata
 import io
+import os
 import re
 import sys
 import tomllib
@@ -8,6 +9,7 @@ from pathlib import Path
 from textwrap import dedent
 from unittest import mock
 
+import asyncpg
 import nest_asyncio2
 import pytest
 from pogo_core.util import plugins, sql
@@ -57,8 +59,12 @@ def pyproject_no_database(pyproject_factory, migrations):  # noqa: ARG001
 
 
 @pytest.fixture(autouse=True)
-def _db_patch(db_session, monkeypatch):
+def connection_close(db_session, monkeypatch):
     monkeypatch.setattr(sql.asyncpg, "connect", AsyncMock(return_value=db_session))
+    # Commands close their connection; keep the shared test session open (undone before its own teardown).
+    close = mock.AsyncMock()
+    monkeypatch.setattr(asyncpg.Connection, "close", close)
+    return close
 
 
 class TestHelpers:
@@ -286,10 +292,28 @@ class TestNew:
         )
 
     @pytest.mark.usefixtures("pyproject")
+    def test_edit_detected_by_content(self, monkeypatch, cli_runner, migrations):
+        """An edit is detected even when the save keeps the modification time."""
+        monkeypatch.setattr(cli, "make_file", mock.Mock(return_value=migrations / "new_file.sql"))
+
+        def edit(args):
+            path = Path(args[-1])
+            mtime = path.stat().st_mtime_ns
+            path.write_text(path.read_text().replace("--\n", "-- a message\n", 1))
+            os.utime(path, ns=(mtime, mtime))
+
+        monkeypatch.setattr(cli.subprocess, "call", mock.Mock(side_effect=edit))
+
+        result = cli_runner.invoke(["new"])
+
+        assert result.exit_code == 0, result.output
+        assert (migrations / "new_file.sql").read_text().startswith("-- a message\n")
+
+    @pytest.mark.usefixtures("pyproject")
     def test_changes_made(self, monkeypatch, cli_runner, migrations):
         monkeypatch.setattr(cli, "make_file", mock.Mock(return_value=migrations / "new_file.sql"))
         monkeypatch.setattr(cli.subprocess, "call", mock.Mock())
-        monkeypatch.setattr(cli.Path, "lstat", mock.Mock(side_effect=[mock.Mock(), mock.Mock()]))
+        monkeypatch.setattr(cli, "unchanged", mock.Mock(return_value=False))
 
         result = cli_runner.invoke(["new", "-v"])
 
@@ -369,7 +393,7 @@ class TestNew:
     def test_file_written(self, monkeypatch, cli_runner, cwd, extra_args, expected):
         monkeypatch.setattr(cli, "make_file", mock.Mock(return_value=cwd / "new_file"))
         monkeypatch.setattr(cli.subprocess, "call", mock.Mock())
-        monkeypatch.setattr(cli.Path, "lstat", mock.Mock(side_effect=[mock.Mock(), mock.Mock()]))
+        monkeypatch.setattr(cli, "unchanged", mock.Mock(return_value=False))
 
         result = cli_runner.invoke(["new", *extra_args])
 
@@ -435,7 +459,7 @@ class TestNew:
         )
         monkeypatch.setattr(cli, "make_file", mock.Mock(return_value=cwd / "new_file.sql"))
         monkeypatch.setattr(cli.subprocess, "call", mock.Mock())
-        monkeypatch.setattr(cli.Path, "lstat", mock.Mock(side_effect=[mock.Mock(), mock.Mock()]))
+        monkeypatch.setattr(cli, "unchanged", mock.Mock(return_value=False))
 
         result = cli_runner.invoke(["new", *extra_args])
 
@@ -523,7 +547,7 @@ class TestNew:
         )
         monkeypatch.setattr(cli, "make_file", mock.Mock(return_value=cwd / "new_file.sql"))
         monkeypatch.setattr(cli.subprocess, "call", mock.Mock())
-        monkeypatch.setattr(cli.Path, "lstat", mock.Mock(side_effect=[mock.Mock(), mock.Mock()]))
+        monkeypatch.setattr(cli, "unchanged", mock.Mock(return_value=False))
 
         result = cli_runner.invoke(["new", *extra_args])
 
@@ -534,7 +558,7 @@ class TestNew:
     @pytest.mark.usefixtures("pyproject")
     def test_load_failed_quit(self, monkeypatch, cli_runner):
         monkeypatch.setattr(cli.subprocess, "call", mock.Mock())
-        monkeypatch.setattr(cli.Path, "lstat", mock.Mock(side_effect=[mock.Mock(), mock.Mock()]))
+        monkeypatch.setattr(cli, "unchanged", mock.Mock(return_value=False))
         monkeypatch.setattr(cli.Migration, "load", mock.Mock(side_effect=Exception))
 
         result = cli_runner.invoke(["new"], stdin="q\n")
@@ -550,7 +574,7 @@ class TestNew:
     @pytest.mark.usefixtures("pyproject")
     def test_retry_ignores_invalid_input(self, monkeypatch, cli_runner):
         monkeypatch.setattr(cli.subprocess, "call", mock.Mock())
-        monkeypatch.setattr(cli.Path, "lstat", mock.Mock(side_effect=[mock.Mock(), mock.Mock()]))
+        monkeypatch.setattr(cli, "unchanged", mock.Mock(return_value=False))
         monkeypatch.setattr(cli.Migration, "load", mock.Mock(side_effect=Exception))
 
         result = cli_runner.invoke(["new"], stdin="a\nb\nq\n")
@@ -566,9 +590,26 @@ class TestNew:
         )
 
     @pytest.mark.usefixtures("pyproject")
+    def test_retry_rejects_combined_choice(self, monkeypatch, cli_runner):
+        monkeypatch.setattr(cli.subprocess, "call", mock.Mock())
+        monkeypatch.setattr(cli, "unchanged", mock.Mock(return_value=False))
+        monkeypatch.setattr(cli.Migration, "load", mock.Mock(side_effect=Exception))
+
+        result = cli_runner.invoke(["new"], stdin="yn\nq\n")
+
+        assert result.exit_code == 0, result.output
+        cli_runner.assert_output(
+            dedent("""\
+            Error loading migration.
+            Retry editing? [Ynqh]: yn
+            Retry editing? [Ynqh]: q
+            """),
+        )
+
+    @pytest.mark.usefixtures("pyproject")
     def test_retry_help(self, monkeypatch, cli_runner):
         monkeypatch.setattr(cli.subprocess, "call", mock.Mock())
-        monkeypatch.setattr(cli.Path, "lstat", mock.Mock(side_effect=[mock.Mock(), mock.Mock()]))
+        monkeypatch.setattr(cli, "unchanged", mock.Mock(return_value=False))
         monkeypatch.setattr(cli.Migration, "load", mock.Mock(side_effect=Exception))
 
         result = cli_runner.invoke(["new"], stdin="h\nq\n")
@@ -591,7 +632,7 @@ class TestNew:
     def test_load_failed_retry_and_exit(self, monkeypatch, cli_runner, cwd):
         monkeypatch.setattr(cli, "make_file", mock.Mock(return_value=cwd / "new_file.py"))
         monkeypatch.setattr(cli.subprocess, "call", mock.Mock())
-        monkeypatch.setattr(cli.Path, "lstat", mock.Mock(side_effect=[mock.Mock(), mock.Mock(), mock.Mock()]))
+        monkeypatch.setattr(cli, "unchanged", mock.Mock(return_value=False))
         monkeypatch.setattr(cli.Migration, "load", mock.Mock(side_effect=Exception))
 
         result = cli_runner.invoke(["new"], stdin="y\nn\n")
@@ -611,7 +652,7 @@ class TestNew:
     def test_load_failed_default_and_exit(self, monkeypatch, cli_runner, cwd):
         monkeypatch.setattr(cli, "make_file", mock.Mock(return_value=cwd / "new_file.py"))
         monkeypatch.setattr(cli.subprocess, "call", mock.Mock())
-        monkeypatch.setattr(cli.Path, "lstat", mock.Mock(side_effect=[mock.Mock(), mock.Mock(), mock.Mock()]))
+        monkeypatch.setattr(cli, "unchanged", mock.Mock(return_value=False))
         monkeypatch.setattr(cli.Migration, "load", mock.Mock(side_effect=Exception))
 
         result = cli_runner.invoke(["new"], stdin="\nn\n")
@@ -1545,6 +1586,7 @@ class TestValidate:
         assert result.exit_code == 0, result.output
         cli_runner.assert_output(
             dedent("""\
+            Running python migration 20210101_01_rando-commit against a mock connection, side effects outside the database still happen.
             20210101_01_rando-commit: Expected table name but got <token>. Line: 1, Column: 16
             CREATE INDEX foo;
             20210101_01_rando-commit: Expected table name but got <token>. Line: 1, Column: 10
@@ -1582,6 +1624,7 @@ class TestValidate:
         assert result.exit_code == 0, result.output
         cli_runner.assert_output(
             dedent("""\
+            Running python migration 20210101_01_abcde-first-migration against a mock connection, side effects outside the database still happen.
             """),
         )
 
@@ -1608,6 +1651,7 @@ class TestValidate:
         assert result.exit_code == 0, result.output
         cli_runner.assert_output(
             dedent("""\
+            Running python migration 20210101_01_abcde-first-migration against a mock connection, side effects outside the database still happen.
             Can't validate python migration 20210101_01_abcde-first-migration (apply), skipping...
             Can't validate python migration 20210101_01_abcde-first-migration (rollback), skipping...
             """),
@@ -2167,6 +2211,32 @@ class TestMigrateYoyo:
             """),
         )
 
+    @pytest.mark.usefixtures("migrations")
+    @pytest.mark.parametrize("schema", ["public", "unit"])
+    async def test_history_copied(self, cli_runner, db_session, pyproject_factory, schema):
+        pyproject_factory({"migrations": "./migrations", "database_config": "{POSTGRES_DSN}", "schema": schema})
+        await sql.create_schema(db_session, schema_name=schema)
+        # yoyo keeps its history on the search path; the command sets it to the configured schema.
+        await db_session.execute(f"SET search_path TO {schema}")
+        await db_session.execute("""
+        create table _yoyo_migration (
+            migration_hash varchar(64),
+            migration_id varchar(255),
+            applied_at_utc timestamp
+        );""")
+        await db_session.execute(
+            "INSERT INTO _yoyo_migration VALUES ('hash1', '20210101_01_rando-one', '2021-01-01'), "
+            "('hash2', '20210101_02_rando-two', '2021-01-02')",
+        )
+
+        result = cli_runner.invoke(["migrate-yoyo", "--skip-files"])
+
+        assert result.exit_code == 0, result.output
+        assert await sql.get_applied_migrations(db_session, schema_name=schema) == {
+            "20210101_01_rando-one",
+            "20210101_02_rando-two",
+        }
+
     @pytest.mark.usefixtures("migrations", "pyproject_no_database")
     async def test_missing_config(self, cli_runner, db_session):
         await db_session.execute("""
@@ -2360,6 +2430,85 @@ class TestRemove:
 
         assert mp.exists() is False
         assert Path(f"{mp}.bak").exists() is True
+
+
+class TestRemovePrefix:
+    @pytest.fixture(autouse=True)
+    def _migrations(self, migration_file_factory, pyproject):  # noqa: ARG002
+        migration_file_factory(
+            "20240101_01_rando-one",
+            "sql",
+            "-- one\n-- depends:\n-- migrate: apply\n-- migrate: rollback\n",
+        )
+        migration_file_factory(
+            "20240101_02_rando-two",
+            "sql",
+            "-- two\n-- depends: 20240101_01_rando-one\n-- migrate: apply\n-- migrate: rollback\n",
+        )
+        migration_file_factory(
+            "20250101_01_rando-three",
+            "sql",
+            "-- three\n-- depends: 20240101_02_rando-two\n-- migrate: apply\n-- migrate: rollback\n",
+        )
+
+    def test_ambiguous_prefix_rejected(self, cli_runner, migrations):
+        result = cli_runner.invoke(["remove", "2024"])
+
+        assert result.exit_code == 1, result.output
+        cli_runner.assert_output(
+            dedent("""\
+            '2024' matches 2 migrations, use more of the id:
+              20240101_01_rando-one
+              20240101_02_rando-two
+            """),
+        )
+        assert sorted(p.stem for p in migrations.iterdir()) == [
+            "20240101_01_rando-one",
+            "20240101_02_rando-two",
+            "20250101_01_rando-three",
+        ]
+
+    def test_no_match(self, cli_runner):
+        result = cli_runner.invoke(["remove", "2023"])
+
+        assert result.exit_code == 1, result.output
+        cli_runner.assert_output("No migration matches '2023'.")
+
+    def test_unique_prefix_removed(self, cli_runner, migrations):
+        result = cli_runner.invoke(["remove", "20240101_02"])
+
+        assert result.exit_code == 0, result.output
+        assert sorted(p.stem for p in migrations.iterdir()) == ["20240101_01_rando-one", "20250101_01_rando-three"]
+        assert "-- depends: 20240101_01_rando-one\n" in (migrations / "20250101_01_rando-three.sql").read_text()
+
+
+class TestConnectionClosed:
+    @pytest.mark.usefixtures("migrations", "pyproject")
+    @pytest.mark.parametrize(
+        "args",
+        [
+            ["history"],
+            ["apply"],
+            ["rollback"],
+            ["mark", "--no-interactive"],
+            ["unmark"],
+            ["migrate-yoyo", "--skip-files"],
+        ],
+    )
+    def test_command_closes_connection(self, cli_runner, connection_close, args):
+        result = cli_runner.invoke(args)
+
+        assert result.exit_code == 0, result.output
+        assert connection_close.await_count == 1
+
+
+class TestHelp:
+    def test_no_default_none(self, cli_runner):
+        result = cli_runner.invoke(["remove", "--help"])
+
+        assert result.exit_code == 0
+        assert "(default: None)" not in result.output
+        assert "(default: False)" in result.output
 
 
 @pytest.mark.usefixtures("pyproject")

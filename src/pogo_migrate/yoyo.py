@@ -37,22 +37,20 @@ def convert_sql_migration(migration: Path) -> str:
     return "\n".join(content)
 
 
-async def copy_yoyo_migration_history(context: Context, db: asyncpg.Connection) -> None:
+async def copy_yoyo_migration_history(context: Context, db: asyncpg.Connection, *, schema_name: str) -> None:
+    """Copy yoyo's history, from `_yoyo_migration` on the search path, into pogo's for `schema_name`."""
     stmt = """
     SELECT count(*)
-    FROM _pogo_migration
+    FROM public._pogo_migration
+    WHERE schema_name = $1
     """
-    r = await db.fetchrow(stmt)
+    r = await db.fetchrow(stmt, schema_name)
 
     if r is not None and r["count"] != 0:
         context.warning("migration history exists, skipping yoyo migration.")
         return
 
-    stmt = """
-    SELECT EXISTS (
-       SELECT FROM information_schema.tables
-       WHERE   table_name   = '_yoyo_migration'
-    )"""
+    stmt = "SELECT to_regclass('_yoyo_migration') IS NOT NULL AS exists"
     r = await db.fetchrow(stmt)
 
     if r is not None and not r["exists"]:
@@ -60,9 +58,9 @@ async def copy_yoyo_migration_history(context: Context, db: asyncpg.Connection) 
         return
 
     stmt = """
-    INSERT INTO _pogo_migration (migration_hash, migration_id, applied)
+    INSERT INTO public._pogo_migration (migration_hash, migration_id, schema_name, applied)
     SELECT
-        migration_hash, migration_id, applied_at_utc AS applied
+        migration_hash, migration_id, $1, applied_at_utc AS applied
     FROM _yoyo_migration
     """
-    await db.execute(stmt)
+    await db.execute(stmt, schema_name)
