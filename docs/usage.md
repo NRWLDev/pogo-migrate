@@ -7,7 +7,7 @@ migrations folder, as well as setup the basic configuration for `pogo`.
 
 Supported flags:
 
-- `-m, --migrations-location` defines the name of the migrations folder
+- `--migrations-location` defines the name of the migrations folder
   (defaults to `./migrations`)
 - `-d, --database-env-key` defines the environment variable (or template to
   build from environment variables) for the database dsn. See
@@ -88,6 +88,7 @@ confirm which ones to mark as applied.
 - `--dotenv, --no-dotenv` load environment from local `.env` file. (defaults to
   `--no-dotenv`)
 - `--interactive, --no-interactive` confirm all changes. (defaults to `--interactive)
+- `--migration` mark only this migration id.
 - `--schema` override default schema for migration to be marked.
 
 ## Rolling back migrations
@@ -97,7 +98,8 @@ recently applied migration will be rolled back.
 
 Supported flags:
 
-- `-c, --count` number of migrations to rollback. (defaults to `1`)
+- `-c, --count` number of migrations to rollback, at least 1. (defaults to `1`)
+- `--all` rollback all applied migrations (instead of `--count`).
 - `-d, --database` optional database dsn to connect to, if not provided will
   fall back to configuration.
 - `--dotenv, --no-dotenv` load environment from local `.env` file. (defaults to
@@ -115,6 +117,7 @@ unmark` will mark a migration as unapplied.
   fall back to configuration.
 - `--dotenv, --no-dotenv` load environment from local `.env` file. (defaults to
   `--no-dotenv`)
+- `--migration` unmark only this migration id.
 - `--schema` override default schema for migrations being rolled back.
 
 ## Multiple schemas
@@ -132,7 +135,7 @@ For example:
 ```bash
 $ pogo apply --schema companya
 $ pogo apply --schema companyb
-$ pogo rollback --count -1 --schema companyb
+$ pogo rollback --all --schema companyb
 ```
 
 ## View migration status
@@ -178,7 +181,7 @@ than one migration is rejected, listing the matches.
 
 Supported flags:
 
-- `-m, --migrations-location` defines the name of the migrations folder
+- `--migrations-location` defines the name of the migrations folder
   (defaults to configured location)
 - `--backup` keep any removed files with `.bak` suffix.
 
@@ -198,7 +201,7 @@ grouped first.
 
 Supported flags:
 
-- `-m, --migrations-location` defines the name of the migrations folder
+- `--migrations-location` defines the name of the migrations folder
   (defaults to configured location)
 - `--backup` keep any removed files with `.bak` suffix.
 - `--source` add a comment to each extracted statement with the source
@@ -218,7 +221,7 @@ commands.
 
 Supported flags:
 
-- `-m, --migrations-location` defines the name of the migrations folder
+- `--migrations-location` defines the name of the migrations folder
   (defaults to configured location)
 
 ## Validate migration sql
@@ -234,7 +237,7 @@ warning for each python migration it runs.
 
 Supported flags:
 
-- `-m, --migrations-location` defines the name of the migrations folder
+- `--migrations-location` defines the name of the migrations folder
   (defaults to configured location)
 
 ## Usage in python
