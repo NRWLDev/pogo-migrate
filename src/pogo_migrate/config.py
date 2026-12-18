@@ -2,11 +2,10 @@ from __future__ import annotations
 
 import dataclasses
 import os
+import tomllib
 import typing as t
 from pathlib import Path
 from string import Formatter
-
-import rtoml
 
 from pogo_migrate import exceptions
 
@@ -71,8 +70,8 @@ def load_config() -> Config:
         msg = f"No configuration found, missing {CONFIG_FILENAME}, run 'pogo init ...'"
         raise exceptions.InvalidConfigurationError(msg)
 
-    with config.open() as f:
-        data = rtoml.load(f)
+    with config.open("rb") as f:
+        data = tomllib.load(f)
 
     if "tool" not in data or "pogo" not in data["tool"]:
         msg = "No configuration found, run 'pogo init ...'"

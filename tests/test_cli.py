@@ -14,7 +14,8 @@ import nest_asyncio2
 import pytest
 from pogo_core.util import plugins, sql
 
-from pogo_migrate import cli
+from pogo_migrate.commands import common
+from pogo_migrate.commands import new as new_command
 from tests.util import AsyncMock
 
 # sqlglot's parse errors name the unexpected token, and its wording varies between versions (`got None` before 30,
@@ -78,7 +79,7 @@ class TestHelpers:
     )
     def test_prompt(self, default, stdin, expected, monkeypatch):
         monkeypatch.setattr(sys, "stdin", io.StringIO(stdin))
-        choice = cli.prompt("blah", default=default)
+        choice = common.prompt("blah", default=default)
         assert choice == expected
 
     @pytest.mark.parametrize(
@@ -94,7 +95,7 @@ class TestHelpers:
     )
     def test_confirm(self, default, stdin, expected, monkeypatch):
         monkeypatch.setattr(sys, "stdin", io.StringIO(stdin))
-        choice = cli.confirm("blah", default=default)
+        choice = common.confirm("blah", default=default)
         assert choice == expected
 
 
@@ -112,7 +113,7 @@ class TestInit:
         assert result.exit_code == 0, result.output
 
         p = cwd / "pyproject.toml"
-        # Compare the parsed TOML, the quoting style depends on the rtoml version.
+        # Compare the parsed TOML, the quoting style depends on the TOML writer.
         assert tomllib.loads(p.read_text()) == {
             "tool": {
                 "pogo": {
@@ -143,7 +144,7 @@ class TestInit:
         assert result.exit_code == 0, result.output
 
         content = p.read_text()
-        # Existing content is kept as is, compare the rest as parsed TOML, the quoting style depends on the rtoml version.
+        # Existing content is kept as is, compare the rest as parsed TOML, the quoting style depends on the TOML writer.
         assert content.startswith('[tool.other]\nkey = "value"\n')
         assert tomllib.loads(content) == {
             "tool": {
@@ -164,7 +165,7 @@ class TestInit:
         assert result.exit_code == 0, result.output
 
         p = cwd / "pyproject.toml"
-        # Compare the parsed TOML, the quoting style depends on the rtoml version.
+        # Compare the parsed TOML, the quoting style depends on the TOML writer.
         assert tomllib.loads(p.read_text()) == {
             "tool": {
                 "pogo": {
@@ -239,7 +240,7 @@ class TestNew:
 
     @pytest.mark.usefixtures("pyproject")
     def test_non_interactive_file_written(self, monkeypatch, cli_runner, cwd):
-        monkeypatch.setattr(cli, "make_file", mock.Mock(return_value=cwd / "new_file.py"))
+        monkeypatch.setattr(new_command, "make_file", mock.Mock(return_value=cwd / "new_file.py"))
 
         result = cli_runner.invoke(["new", "--no-interactive"])
 
@@ -257,7 +258,7 @@ class TestNew:
 
     @pytest.mark.usefixtures("pyproject_no_database")
     def test_non_interactive_file_written_optional_database(self, monkeypatch, cli_runner, cwd):
-        monkeypatch.setattr(cli, "make_file", mock.Mock(return_value=cwd / "new_file.py"))
+        monkeypatch.setattr(new_command, "make_file", mock.Mock(return_value=cwd / "new_file.py"))
 
         result = cli_runner.invoke(["new", "--no-interactive"])
 
@@ -275,7 +276,7 @@ class TestNew:
 
     @pytest.mark.usefixtures("pyproject")
     def test_os_error(self, monkeypatch, cli_runner):
-        monkeypatch.setattr(cli.subprocess, "call", mock.Mock(side_effect=OSError))
+        monkeypatch.setattr(new_command.subprocess, "call", mock.Mock(side_effect=OSError))
         result = cli_runner.invoke(["new"])
         assert result.exit_code == 1, result.output
         cli_runner.assert_output(
@@ -284,7 +285,7 @@ class TestNew:
 
     @pytest.mark.usefixtures("pyproject")
     def test_no_changes(self, monkeypatch, cli_runner):
-        monkeypatch.setattr(cli.subprocess, "call", mock.Mock())
+        monkeypatch.setattr(new_command.subprocess, "call", mock.Mock())
         result = cli_runner.invoke(["new"])
         assert result.exit_code == 1, result.output
         cli_runner.assert_output(
@@ -294,7 +295,7 @@ class TestNew:
     @pytest.mark.usefixtures("pyproject")
     def test_edit_detected_by_content(self, monkeypatch, cli_runner, migrations):
         """An edit is detected even when the save keeps the modification time."""
-        monkeypatch.setattr(cli, "make_file", mock.Mock(return_value=migrations / "new_file.sql"))
+        monkeypatch.setattr(new_command, "make_file", mock.Mock(return_value=migrations / "new_file.sql"))
 
         def edit(args):
             path = Path(args[-1])
@@ -302,7 +303,7 @@ class TestNew:
             path.write_text(path.read_text().replace("--\n", "-- a message\n", 1))
             os.utime(path, ns=(mtime, mtime))
 
-        monkeypatch.setattr(cli.subprocess, "call", mock.Mock(side_effect=edit))
+        monkeypatch.setattr(new_command.subprocess, "call", mock.Mock(side_effect=edit))
 
         result = cli_runner.invoke(["new"])
 
@@ -311,9 +312,9 @@ class TestNew:
 
     @pytest.mark.usefixtures("pyproject")
     def test_changes_made(self, monkeypatch, cli_runner, migrations):
-        monkeypatch.setattr(cli, "make_file", mock.Mock(return_value=migrations / "new_file.sql"))
-        monkeypatch.setattr(cli.subprocess, "call", mock.Mock())
-        monkeypatch.setattr(cli, "unchanged", mock.Mock(return_value=False))
+        monkeypatch.setattr(new_command, "make_file", mock.Mock(return_value=migrations / "new_file.sql"))
+        monkeypatch.setattr(new_command.subprocess, "call", mock.Mock())
+        monkeypatch.setattr(new_command, "unchanged", mock.Mock(return_value=False))
 
         result = cli_runner.invoke(["new", "-v"])
 
@@ -332,12 +333,12 @@ class TestNew:
         mock_file.name = str(f)
 
         monkeypatch.setenv("EDITOR", "vim")
-        monkeypatch.setattr(cli.subprocess, "call", mock.Mock())
-        monkeypatch.setattr(cli, "NamedTemporaryFile", mock.Mock(return_value=mock_file))
+        monkeypatch.setattr(new_command.subprocess, "call", mock.Mock())
+        monkeypatch.setattr(new_command, "NamedTemporaryFile", mock.Mock(return_value=mock_file))
 
         cli_runner.invoke(["new", "--py"])
 
-        assert cli.subprocess.call.call_args == mock.call(["vim", str(f)])
+        assert new_command.subprocess.call.call_args == mock.call(["vim", str(f)])
 
     @pytest.mark.usefixtures("pyproject")
     def test_subprocess_call_dynamic_editor(self, monkeypatch, tmp_path, cli_runner):
@@ -347,12 +348,12 @@ class TestNew:
         mock_file.name = str(f)
 
         monkeypatch.setenv("EDITOR", "vim {}")
-        monkeypatch.setattr(cli.subprocess, "call", mock.Mock())
-        monkeypatch.setattr(cli, "NamedTemporaryFile", mock.Mock(return_value=mock_file))
+        monkeypatch.setattr(new_command.subprocess, "call", mock.Mock())
+        monkeypatch.setattr(new_command, "NamedTemporaryFile", mock.Mock(return_value=mock_file))
 
         cli_runner.invoke(["new", "--py"])
 
-        assert cli.subprocess.call.call_args == mock.call(["vim", str(f)])
+        assert new_command.subprocess.call.call_args == mock.call(["vim", str(f)])
 
     @pytest.mark.usefixtures("pyproject")
     @pytest.mark.parametrize(
@@ -391,9 +392,9 @@ class TestNew:
         ],
     )
     def test_file_written(self, monkeypatch, cli_runner, cwd, extra_args, expected):
-        monkeypatch.setattr(cli, "make_file", mock.Mock(return_value=cwd / "new_file"))
-        monkeypatch.setattr(cli.subprocess, "call", mock.Mock())
-        monkeypatch.setattr(cli, "unchanged", mock.Mock(return_value=False))
+        monkeypatch.setattr(new_command, "make_file", mock.Mock(return_value=cwd / "new_file"))
+        monkeypatch.setattr(new_command.subprocess, "call", mock.Mock())
+        monkeypatch.setattr(new_command, "unchanged", mock.Mock(return_value=False))
 
         result = cli_runner.invoke(["new", *extra_args])
 
@@ -457,9 +458,9 @@ class TestNew:
             -- migrate: rollback
             """),
         )
-        monkeypatch.setattr(cli, "make_file", mock.Mock(return_value=cwd / "new_file.sql"))
-        monkeypatch.setattr(cli.subprocess, "call", mock.Mock())
-        monkeypatch.setattr(cli, "unchanged", mock.Mock(return_value=False))
+        monkeypatch.setattr(new_command, "make_file", mock.Mock(return_value=cwd / "new_file.sql"))
+        monkeypatch.setattr(new_command.subprocess, "call", mock.Mock())
+        monkeypatch.setattr(new_command, "unchanged", mock.Mock(return_value=False))
 
         result = cli_runner.invoke(["new", *extra_args])
 
@@ -545,9 +546,9 @@ class TestNew:
             -- migrate: rollback
             """),
         )
-        monkeypatch.setattr(cli, "make_file", mock.Mock(return_value=cwd / "new_file.sql"))
-        monkeypatch.setattr(cli.subprocess, "call", mock.Mock())
-        monkeypatch.setattr(cli, "unchanged", mock.Mock(return_value=False))
+        monkeypatch.setattr(new_command, "make_file", mock.Mock(return_value=cwd / "new_file.sql"))
+        monkeypatch.setattr(new_command.subprocess, "call", mock.Mock())
+        monkeypatch.setattr(new_command, "unchanged", mock.Mock(return_value=False))
 
         result = cli_runner.invoke(["new", *extra_args])
 
@@ -557,9 +558,9 @@ class TestNew:
 
     @pytest.mark.usefixtures("pyproject")
     def test_load_failed_quit(self, monkeypatch, cli_runner):
-        monkeypatch.setattr(cli.subprocess, "call", mock.Mock())
-        monkeypatch.setattr(cli, "unchanged", mock.Mock(return_value=False))
-        monkeypatch.setattr(cli.Migration, "load", mock.Mock(side_effect=Exception))
+        monkeypatch.setattr(new_command.subprocess, "call", mock.Mock())
+        monkeypatch.setattr(new_command, "unchanged", mock.Mock(return_value=False))
+        monkeypatch.setattr(new_command.Migration, "load", mock.Mock(side_effect=Exception))
 
         result = cli_runner.invoke(["new"], stdin="q\n")
 
@@ -573,9 +574,9 @@ class TestNew:
 
     @pytest.mark.usefixtures("pyproject")
     def test_retry_ignores_invalid_input(self, monkeypatch, cli_runner):
-        monkeypatch.setattr(cli.subprocess, "call", mock.Mock())
-        monkeypatch.setattr(cli, "unchanged", mock.Mock(return_value=False))
-        monkeypatch.setattr(cli.Migration, "load", mock.Mock(side_effect=Exception))
+        monkeypatch.setattr(new_command.subprocess, "call", mock.Mock())
+        monkeypatch.setattr(new_command, "unchanged", mock.Mock(return_value=False))
+        monkeypatch.setattr(new_command.Migration, "load", mock.Mock(side_effect=Exception))
 
         result = cli_runner.invoke(["new"], stdin="a\nb\nq\n")
 
@@ -591,9 +592,9 @@ class TestNew:
 
     @pytest.mark.usefixtures("pyproject")
     def test_retry_rejects_combined_choice(self, monkeypatch, cli_runner):
-        monkeypatch.setattr(cli.subprocess, "call", mock.Mock())
-        monkeypatch.setattr(cli, "unchanged", mock.Mock(return_value=False))
-        monkeypatch.setattr(cli.Migration, "load", mock.Mock(side_effect=Exception))
+        monkeypatch.setattr(new_command.subprocess, "call", mock.Mock())
+        monkeypatch.setattr(new_command, "unchanged", mock.Mock(return_value=False))
+        monkeypatch.setattr(new_command.Migration, "load", mock.Mock(side_effect=Exception))
 
         result = cli_runner.invoke(["new"], stdin="yn\nq\n")
 
@@ -608,9 +609,9 @@ class TestNew:
 
     @pytest.mark.usefixtures("pyproject")
     def test_retry_help(self, monkeypatch, cli_runner):
-        monkeypatch.setattr(cli.subprocess, "call", mock.Mock())
-        monkeypatch.setattr(cli, "unchanged", mock.Mock(return_value=False))
-        monkeypatch.setattr(cli.Migration, "load", mock.Mock(side_effect=Exception))
+        monkeypatch.setattr(new_command.subprocess, "call", mock.Mock())
+        monkeypatch.setattr(new_command, "unchanged", mock.Mock(return_value=False))
+        monkeypatch.setattr(new_command.Migration, "load", mock.Mock(side_effect=Exception))
 
         result = cli_runner.invoke(["new"], stdin="h\nq\n")
 
@@ -630,10 +631,10 @@ class TestNew:
 
     @pytest.mark.usefixtures("pyproject")
     def test_load_failed_retry_and_exit(self, monkeypatch, cli_runner, cwd):
-        monkeypatch.setattr(cli, "make_file", mock.Mock(return_value=cwd / "new_file.py"))
-        monkeypatch.setattr(cli.subprocess, "call", mock.Mock())
-        monkeypatch.setattr(cli, "unchanged", mock.Mock(return_value=False))
-        monkeypatch.setattr(cli.Migration, "load", mock.Mock(side_effect=Exception))
+        monkeypatch.setattr(new_command, "make_file", mock.Mock(return_value=cwd / "new_file.py"))
+        monkeypatch.setattr(new_command.subprocess, "call", mock.Mock())
+        monkeypatch.setattr(new_command, "unchanged", mock.Mock(return_value=False))
+        monkeypatch.setattr(new_command.Migration, "load", mock.Mock(side_effect=Exception))
 
         result = cli_runner.invoke(["new"], stdin="y\nn\n")
 
@@ -650,10 +651,10 @@ class TestNew:
 
     @pytest.mark.usefixtures("pyproject")
     def test_load_failed_default_and_exit(self, monkeypatch, cli_runner, cwd):
-        monkeypatch.setattr(cli, "make_file", mock.Mock(return_value=cwd / "new_file.py"))
-        monkeypatch.setattr(cli.subprocess, "call", mock.Mock())
-        monkeypatch.setattr(cli, "unchanged", mock.Mock(return_value=False))
-        monkeypatch.setattr(cli.Migration, "load", mock.Mock(side_effect=Exception))
+        monkeypatch.setattr(new_command, "make_file", mock.Mock(return_value=cwd / "new_file.py"))
+        monkeypatch.setattr(new_command.subprocess, "call", mock.Mock())
+        monkeypatch.setattr(new_command, "unchanged", mock.Mock(return_value=False))
+        monkeypatch.setattr(new_command.Migration, "load", mock.Mock(side_effect=Exception))
 
         result = cli_runner.invoke(["new"], stdin="\nn\n")
 
