@@ -12,9 +12,12 @@ if t.TYPE_CHECKING:
 
 async def apply(db: asyncpg.Connection | None = None) -> None:
     c = config.load_config()
-    await testing.apply(c.migrations, db=db, database_dsn=c.database_dsn, schema_name=c.schema)
+    # Only require a configured database when no connection is given.
+    database_dsn = c.database_dsn if db is None else None
+    await testing.apply(c.migrations, db=db, database_dsn=database_dsn, schema_name=c.schema)
 
 
 async def rollback(db: asyncpg.Connection | None = None) -> None:
     c = config.load_config()
-    await testing.rollback(c.migrations, db=db, database_dsn=c.database_dsn, schema_name=c.schema)
+    database_dsn = c.database_dsn if db is None else None
+    await testing.rollback(c.migrations, db=db, database_dsn=database_dsn, schema_name=c.schema)

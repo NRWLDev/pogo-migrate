@@ -36,6 +36,9 @@ your code will likely already contain the migrated files, and as such just the
 database history needs to be copied. In deployed environments `--skip-files`
 would be used.
 
+The history is read from `_yoyo_migration` in the configured schema, and copied
+into pogo's history for that schema.
+
 ## New migrations
 
 To create a new migration use `pogo new`. This will template out the migration
@@ -169,6 +172,10 @@ For example a migration to clean up
 legacy data is not needed in a fresh environment and can be removed once all
 live databases have been updated.
 
+The migration id can be shortened to any prefix that matches exactly one
+migration, `pogo remove 20240101_02` for example. A prefix that matches more
+than one migration is rejected, listing the matches.
+
 Supported flags:
 
 - `-m, --migrations-location` defines the name of the migrations folder
@@ -219,6 +226,11 @@ Supported flags:
 `pogo validate` will iterate through all migrations and do a best effort
 attempt to validate each sql statement to report any potential issues, like
 using reserved keywords as table names without quoting etc.
+
+Python migrations are run, against a mock connection, to find the sql they
+execute. Anything else they do (network calls, writing files, reading
+environment specific configuration) really happens, and `validate` prints a
+warning for each python migration it runs.
 
 Supported flags:
 

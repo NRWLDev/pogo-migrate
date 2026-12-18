@@ -28,6 +28,9 @@ from pogo_migrate.config import Config, load_config
 from pogo_migrate.context import Context
 from pogo_migrate.util import get_editor, make_file
 
+if t.TYPE_CHECKING:
+    import asyncpg
+
 tempfile_prefix = "_tmp_pogonew"
 
 
@@ -39,6 +42,21 @@ def load_dotenv() -> None:
         dotenv.find_dotenv(usecwd=True),
         override=False,
     )
+
+
+@contextlib.asynccontextmanager
+async def connect(
+    connection_string: str,
+    *,
+    schema_name: str = "public",
+    schema_create: bool = False,
+) -> t.AsyncGenerator[asyncpg.Connection, None]:
+    """Open a pogo connection for a command, and close it afterwards."""
+    db = await sql.get_connection(connection_string, schema_name=schema_name, schema_create=schema_create)
+    try:
+        yield db
+    finally:
+        await db.close()
 
 
 P = ParamSpec("P")
@@ -201,7 +219,7 @@ def retry(context: Context) -> str:
         choice = prompt("Retry editing? [Ynqh]", default="y")
         if choice == "q":
             raise SystemExit(0)
-        if choice in "yn":
+        if choice in {"y", "n"}:
             return choice
         if choice == "h":
             context.error("""\
@@ -214,6 +232,11 @@ h: show this help
 
     # Unreachable
     return ""  # pragma: no cover
+
+
+def unchanged(path: Path, content: str) -> bool:
+    """Whether the editor left the file as written, by content (mtime misses fast saves)."""
+    return path.read_text(encoding="UTF-8") == content
 
 
 def create_with_editor(config: Config, content: str, extension: str, context: Context) -> Path:
@@ -235,7 +258,6 @@ def create_with_editor(config: Config, content: str, extension: str, context: Co
         if not any(tmpfile.name in part for part in editor):
             editor.append(tmpfile.name)
 
-        mtime = Path(tmpfile.name).lstat().st_mtime
         sys.path.insert(0, str(config.migrations))
         while True:
             try:
@@ -244,7 +266,7 @@ def create_with_editor(config: Config, content: str, extension: str, context: Co
                 context.error("Error: could not open editor!")
                 raise SystemExit(1) from e
             else:
-                if Path(tmpfile.name).lstat().st_mtime == mtime:
+                if unchanged(Path(tmpfile.name), content):
                     context.error("Abort: no changes made")
                     raise SystemExit(1)
 
@@ -332,12 +354,22 @@ def history(
         except exceptions.InvalidConfigurationError:
             connection_string = database
         schema_name = schema or config.schema
-        db = await sql.get_connection(connection_string, schema_name=schema_name) if connection_string else None
-
-        if db is None:
+        if connection_string:
+            async with connect(connection_string, schema_name=schema_name) as db:
+                migrations = await sql.read_migrations(
+                    config.migrations,
+                    db,
+                    schema_name=schema_name,
+                    include_plugins=True,
+                )
+        else:
             context.warn("Database connection can not be established, migration status can not be determined.")
-
-        migrations = await sql.read_migrations(config.migrations, db, schema_name=schema_name, include_plugins=True)
+            migrations = await sql.read_migrations(
+                config.migrations,
+                None,
+                schema_name=schema_name,
+                include_plugins=True,
+            )
         migrations = topological_sort([m.load() for m in migrations])
 
         data = [
@@ -382,9 +414,8 @@ def apply(
 
         connection_string = database or config.database_dsn
         schema_name = schema or config.schema
-        db = await sql.get_connection(connection_string, schema_name=schema_name, schema_create=create_schema)
-
-        await migrate.apply(db, config.migrations, schema_name=schema_name, logger=context, include_plugins=True)
+        async with connect(connection_string, schema_name=schema_name, schema_create=create_schema) as db:
+            await migrate.apply(db, config.migrations, schema_name=schema_name, logger=context, include_plugins=True)
 
     asyncio.run(apply_())
 
@@ -407,25 +438,24 @@ def rollback(
 
         connection_string = database or config.database_dsn
         schema_name = schema or config.schema
-        db = await sql.get_connection(connection_string, schema_name=schema_name)
+        async with connect(connection_string, schema_name=schema_name) as db:
+            await migrate.rollback(
+                db,
+                config.migrations,
+                logger=context,
+                count=count if count > 0 else None,
+                schema_name=schema_name,
+                include_plugins=True,
+            )
 
-        await migrate.rollback(
-            db,
-            config.migrations,
-            logger=context,
-            count=count if count > 0 else None,
-            schema_name=schema_name,
-            include_plugins=True,
-        )
+            if drop_schema:
+                applied_migrations = await sql.get_applied_migrations(db, schema_name=schema_name)
 
-        if drop_schema:
-            applied_migrations = await sql.get_applied_migrations(db, schema_name=schema_name) if db else set()
+                if len(applied_migrations) > 0:
+                    context.error("migrations still exist, can't drop schema.")
+                    raise SystemExit(1)
 
-            if len(applied_migrations) > 0:
-                context.error("migrations still exist, can't drop schema.")
-                raise SystemExit(1)
-
-            await sql.drop_schema(db, schema_name=schema_name)
+                await sql.drop_schema(db, schema_name=schema_name)
 
     asyncio.run(rollback_())
 
@@ -450,13 +480,22 @@ def remove(
         if path.suffix in {".py", ".sql"}
     ]
     migrations = topological_sort([m.load() for m in migrations])
-    for i, migration in enumerate(migrations):
-        if migration.id.startswith(migration_id):
-            next_migration = None
-            with contextlib.suppress(IndexError):
-                next_migration = migrations[i + 1]
+    matches = [i for i, migration in enumerate(migrations) if migration.id.startswith(migration_id)]
+    if not matches:
+        context.error("No migration matches '%s'.", migration_id)
+        raise SystemExit(1)
+    if len(matches) > 1:
+        context.error(
+            "'%s' matches %d migrations, use more of the id:\n%s",
+            migration_id,
+            len(matches),
+            "\n".join(f"  {migrations[i].id}" for i in matches),
+        )
+        raise SystemExit(1)
 
-            squash.remove(migration, next_migration, logger=context, backup=backup)
+    i = matches[0]
+    next_migration = migrations[i + 1] if i + 1 < len(migrations) else None
+    squash.remove(migrations[i], next_migration, logger=context, backup=backup)
 
 
 def squash_(  # noqa: C901, PLR0912, PLR0915, PLR0913
@@ -643,6 +682,9 @@ def validate(
     """Validate migrations [EXPERIMENTAL].
 
     Best effort pass through to make sure identifiers aren't keywords.
+
+    Python migrations are run, against a mock connection, to find their sql:
+    anything else they do (network calls, file writes, ...) really happens.
     """
     context = Context(verbose)
     load_dotenv()
@@ -659,6 +701,11 @@ def validate(
     for migration in migrations:
         if not migration.is_sql:
             from unittest import mock  # noqa: PLC0415
+
+            context.error(
+                "Running python migration %s against a mock connection, side effects outside the database still happen.",
+                migration.id,
+            )
 
             mock_asyncpg = mock.Mock()
             mock_asyncpg.execute = mock.AsyncMock(return_value=None)
@@ -722,9 +769,7 @@ def mark(
 
         connection_string = database or config.database_dsn
         schema_name = schema or config.schema
-        db = await sql.get_connection(connection_string, schema_name=schema_name)
-
-        async with sql.lock(db, context):
+        async with connect(connection_string, schema_name=schema_name) as db, sql.lock(db, context):
             migrations = await sql.read_migrations(
                 config.migrations,
                 db,
@@ -773,9 +818,7 @@ def unmark(
 
         connection_string = database or config.database_dsn
         schema_name = schema or config.schema
-        db = await sql.get_connection(connection_string, schema_name=schema_name)
-
-        async with sql.lock(db, context):
+        async with connect(connection_string, schema_name=schema_name) as db, sql.lock(db, context):
             migrations = await sql.read_migrations(
                 config.migrations,
                 db,
@@ -837,9 +880,8 @@ def migrate_yoyo(
             context.debug("skip-files set, ignoring existing migration files.")
 
         connection_string = database or config.database_dsn
-        db = await sql.get_connection(connection_string)
-
-        await yoyo.copy_yoyo_migration_history(context, db)
+        async with connect(connection_string, schema_name=config.schema) as db:
+            await yoyo.copy_yoyo_migration_history(context, db, schema_name=config.schema)
 
     asyncio.run(_migrate())
 
@@ -847,7 +889,7 @@ def migrate_yoyo(
 class HelpFormatter(argparse.RawDescriptionHelpFormatter):
     def _get_help_string(self, action: argparse.Action) -> str | None:
         help_ = action.help
-        if help_ and action.default is not argparse.SUPPRESS:
+        if help_ and action.default not in {argparse.SUPPRESS, None}:
             help_ += f" (default: {action.default})"
         return help_
 

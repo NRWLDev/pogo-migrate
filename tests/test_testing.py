@@ -60,3 +60,17 @@ async def test_rollback_loads_db(monkeypatch, cwd):
         schema_name="public",
     )
     assert mock_session.close.call_count == 1
+
+
+@pytest.mark.parametrize("func", ["apply", "rollback"])
+async def test_connection_given_without_database_config(monkeypatch, db_session, cwd, pyproject_factory, func):
+    pyproject_factory({"migrations": "./migrations"})
+    monkeypatch.setattr(core_testing.migrate, func, AsyncMock())
+
+    await getattr(testing, func)(db_session)
+
+    assert getattr(core_testing.migrate, func).call_args == mock.call(
+        db_session,
+        cwd / "migrations",
+        schema_name="public",
+    )

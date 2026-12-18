@@ -60,6 +60,18 @@ def test_make_file_increments_counter(monkeypatch, config, migrations):
         assert p.stem == f"{datestr}_{str(i + 1).zfill(2)}_rando-a-message"
 
 
+def test_make_file_ignores_unnumbered_files(monkeypatch, config, migrations):
+    config.migrations = migrations
+    monkeypatch.setattr(util.random, "choices", mock.Mock(return_value="rando"))
+    datestr = datetime.now(tz=UTC).date().strftime("%Y%m%d")
+    (migrations / f"{datestr}_notes.txt").touch()
+    (migrations / f"{datestr}_03_abcde-existing.sql").touch()
+
+    p = util.make_file(config.migrations, "a message", ".sql")
+
+    assert p.stem == f"{datestr}_04_rando-a-message"
+
+
 @pytest.mark.parametrize(
     ("envkey", "envval", "expected"),
     [
