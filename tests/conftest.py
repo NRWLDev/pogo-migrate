@@ -171,6 +171,7 @@ class CliRunner:
         with pytest.raises(SystemExit) as e:
             pogo_migrate.cli.main()
         captured = self.capsys.readouterr()
+        self.err = captured.err
         result = Result(int(str(e.value)), captured.out)
         self.result = result
         return result

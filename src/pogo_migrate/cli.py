@@ -420,15 +420,16 @@ def apply(
     asyncio.run(apply_())
 
 
-def rollback(
+def rollback(  # noqa: PLR0913
     *,
     database: str | None = None,
     count: int = 1,
+    all_: bool = False,
     schema: str | None = None,
     drop_schema: bool = False,
     verbose: int = 0,
 ) -> None:
-    """Rollback one or more migrations."""
+    """Rollback one or more migrations, or all of them with all_."""
     context = Context(verbose)
 
     @handle_exceptions(context)
@@ -443,7 +444,7 @@ def rollback(
                 db,
                 config.migrations,
                 logger=context,
-                count=count if count > 0 else None,
+                count=None if all_ else count,
                 schema_name=schema_name,
                 include_plugins=True,
             )
@@ -886,6 +887,18 @@ def migrate_yoyo(
     asyncio.run(_migrate())
 
 
+def positive_int(value: str) -> int:
+    """Parse a count of at least 1."""
+    try:
+        number = int(value)
+    except ValueError:
+        number = 0
+    if number < 1:
+        msg = f"must be a whole number of at least 1, got {value!r}"
+        raise argparse.ArgumentTypeError(msg)
+    return number
+
+
 class HelpFormatter(argparse.RawDescriptionHelpFormatter):
     def _get_help_string(self, action: argparse.Action) -> str | None:
         help_ = action.help
@@ -980,7 +993,7 @@ _yoyo = commands.add_parser(
 )
 
 # Generate command arguments
-_init.add_argument("-m", "--migrations-location", default="./migrations")
+_init.add_argument("--migrations-location", default="./migrations")
 _init.add_argument("-d", "--database-env-key", default="{POGO_DATABASE}")
 _init.add_argument("--schema", help="Default schema name.", default="public")
 
@@ -1045,12 +1058,19 @@ _rollback.add_argument(
     "--database",
     help="Database connection string.",
 )
-_rollback.add_argument(
+_rollback_count = _rollback.add_mutually_exclusive_group()
+_rollback_count.add_argument(
     "-c",
     "--count",
     help="Number of migrations to rollback.",
     default=1,
-    type=int,
+    type=positive_int,
+)
+_rollback_count.add_argument(
+    "--all",
+    help="Rollback all applied migrations.",
+    action="store_true",
+    dest="all_",
 )
 _rollback.add_argument(
     "--schema",
@@ -1066,14 +1086,14 @@ _remove.add_argument(
     "migration_id",
     help="Migration id to remove (message can be excluded).",
 )
-_remove.add_argument("-m", "--migrations-location")
+_remove.add_argument("--migrations-location")
 _remove.add_argument(
     "--backup",
     action="store_true",
     help="Keep .bak copy of original files.",
 )
 
-_squash.add_argument("-m", "--migrations-location")
+_squash.add_argument("--migrations-location")
 _squash.add_argument(
     "--backup",
     action="store_true",
@@ -1097,12 +1117,11 @@ _squash.add_argument(
     dest="prompt_skip",
 )
 
-_clean.add_argument("-m", "--migrations-location")
+_clean.add_argument("--migrations-location")
 
-_validate.add_argument("-m", "--migrations-location")
+_validate.add_argument("--migrations-location")
 
 _mark.add_argument(
-    "-m",
     "--migration",
     help="Specific migration to mark.",
     dest="migration_id",
@@ -1124,7 +1143,6 @@ _mark.add_argument(
 )
 
 _unmark.add_argument(
-    "-m",
     "--migration",
     help="Specific migration to unmark.",
     dest="migration_id",

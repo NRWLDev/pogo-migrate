@@ -124,7 +124,7 @@ class TestInit:
         }
 
     def test_init_invalid_migrations_location(self, cwd, cli_runner):
-        result = cli_runner.invoke(["init", "-m", str(cwd.parent / "migrations")])
+        result = cli_runner.invoke(["init", "--migrations-location", str(cwd.parent / "migrations")])
         assert result.exit_code == 1, result.output
         cli_runner.assert_output(
             dedent("migrations_location is not a child of current location."),
@@ -158,7 +158,7 @@ class TestInit:
 
     def test_init_overrides(self, cwd, cli_runner):
         result = cli_runner.invoke(
-            ["init", "-m", "./my-migrations", "-d", "{POSTGRES_DSN}", "--schema", "pogo"],
+            ["init", "--migrations-location", "./my-migrations", "-d", "{POSTGRES_DSN}", "--schema", "pogo"],
             stdin="y\n",
         )
         assert result.exit_code == 0, result.output
@@ -1182,7 +1182,7 @@ class TestRollback(Base):
             DROP TABLE table_two;
             """),
         )
-        result = cli_runner.invoke(["rollback", "--count", "-1", "-v"])
+        result = cli_runner.invoke(["rollback", "--all", "-v"])
         assert result.exit_code == 1, result.output
         cli_runner.assert_output(
             dedent("""\
@@ -1225,7 +1225,7 @@ class TestRollback(Base):
             DROP TABLE table_two;
             """),
         )
-        result = cli_runner.invoke(["rollback", "--count", "-1", "-v", "--database", postgres_dsn])
+        result = cli_runner.invoke(["rollback", "--all", "-v", "--database", postgres_dsn])
         assert result.exit_code == 0, result.output
         cli_runner.assert_output(
             dedent("""\
@@ -1264,7 +1264,7 @@ class TestRollback(Base):
             DROP TABLE table_two;
             """),
         )
-        result = cli_runner.invoke(["rollback", "--count", "-1", "-v"])
+        result = cli_runner.invoke(["rollback", "--all", "-v"])
         assert result.exit_code == 0, result.output
         cli_runner.assert_output(
             dedent("""\
@@ -1341,7 +1341,7 @@ class TestRollback(Base):
             """),
         )
         cli_runner.invoke(["apply", "--schema", "pogo", "--create-schema"])
-        result = cli_runner.invoke(["rollback", "--count", "-1", "-v", "--schema", "pogo", "--drop-schema"])
+        result = cli_runner.invoke(["rollback", "--all", "-v", "--schema", "pogo", "--drop-schema"])
         assert result.exit_code == 0, result.output
         cli_runner.assert_output(
             dedent("""\
@@ -1847,7 +1847,7 @@ class TestMark:
             -- migrate: rollback
             """),
         )
-        result = cli_runner.invoke(["mark", "-m", "20210101_02_rando-commit"], stdin="y\n")
+        result = cli_runner.invoke(["mark", "--migration", "20210101_02_rando-commit"], stdin="y\n")
         assert result.exit_code == 0, result.output
         cli_runner.assert_output(
             dedent("""\
@@ -1953,7 +1953,7 @@ class TestMarkPlugins:
         lock = mock.Mock(wraps=sql.lock)
         monkeypatch.setattr(sql, "lock", lock)
 
-        result = cli_runner.invoke(["unmark", "-m", "20250101_01_rando-plugin"], stdin="y\n")
+        result = cli_runner.invoke(["unmark", "--migration", "20250101_01_rando-plugin"], stdin="y\n")
 
         assert result.exit_code == 0, result.output
         assert await self.recorded(db_session) == [("20210101_01_rando-commit", "public", "")]
@@ -2154,7 +2154,7 @@ class TestUnMark:
             -- migrate: rollback
             """),
         )
-        result = cli_runner.invoke(["unmark", "-m", "20210101_02_rando-commit"], stdin="y\n")
+        result = cli_runner.invoke(["unmark", "--migration", "20210101_02_rando-commit"], stdin="y\n")
         assert result.exit_code == 0, result.output
         cli_runner.assert_output(
             dedent("""\
@@ -2430,6 +2430,33 @@ class TestRemove:
 
         assert mp.exists() is False
         assert Path(f"{mp}.bak").exists() is True
+
+
+ARGPARSE_ERROR = 2  # argparse's exit code for invalid arguments
+
+
+class TestCliOptions:
+    @pytest.mark.usefixtures("migrations", "pyproject")
+    @pytest.mark.parametrize("count", ["0", "-1", "two"])
+    def test_rollback_count_below_one_rejected(self, cli_runner, count):
+        result = cli_runner.invoke(["rollback", "--count", count])
+
+        assert result.exit_code == ARGPARSE_ERROR
+        assert f"argument -c/--count: must be a whole number of at least 1, got '{count}'" in cli_runner.err
+
+    @pytest.mark.usefixtures("migrations", "pyproject")
+    def test_rollback_all_and_count_exclusive(self, cli_runner):
+        result = cli_runner.invoke(["rollback", "--all", "--count", "2"])
+
+        assert result.exit_code == ARGPARSE_ERROR
+        assert "not allowed with argument --all" in cli_runner.err
+
+    @pytest.mark.parametrize("command", ["init", "remove", "squash", "clean", "validate", "mark", "unmark"])
+    def test_m_only_for_new_message(self, cli_runner, command):
+        result = cli_runner.invoke([command, "-m", "value"])
+
+        assert result.exit_code == ARGPARSE_ERROR
+        assert "unrecognized arguments: -m" in cli_runner.err
 
 
 class TestRemovePrefix:
