@@ -1,7 +1,9 @@
 import asyncio
 import importlib.metadata
 import io
+import re
 import sys
+import tomllib
 from pathlib import Path
 from textwrap import dedent
 from unittest import mock
@@ -12,6 +14,14 @@ from pogo_core.util import sql
 
 from pogo_migrate import cli
 from tests.util import AsyncMock
+
+# sqlglot's parse errors name the unexpected token, and its wording varies between versions (`got None` before 30,
+# `got SENTINEL` from 30), so tests compare everything but the token.
+SQLGLOT_TOKEN = re.compile(r"(Expected table name but got )\S+?(\. Line:)")
+
+
+def normalise_sqlglot_token(text: str) -> str:
+    return SQLGLOT_TOKEN.sub(r"\1<token>\2", text)
 
 
 @pytest.fixture(autouse=True, scope="module")
@@ -96,14 +106,16 @@ class TestInit:
         assert result.exit_code == 0, result.output
 
         p = cwd / "pyproject.toml"
-        with p.open() as f:
-            assert f.read() == dedent("""\
-
-            [tool.pogo]
-            migrations = './migrations'
-            database_config = '{POGO_DATABASE}'
-            schema = 'public'
-            """)
+        # Compare the parsed TOML, the quoting style depends on the rtoml version.
+        assert tomllib.loads(p.read_text()) == {
+            "tool": {
+                "pogo": {
+                    "migrations": "./migrations",
+                    "database_config": "{POGO_DATABASE}",
+                    "schema": "public",
+                },
+            },
+        }
 
     def test_init_invalid_migrations_location(self, cwd, cli_runner):
         result = cli_runner.invoke(["init", "-m", str(cwd.parent / "migrations")])
@@ -124,16 +136,19 @@ class TestInit:
         result = cli_runner.invoke(["init"], stdin="y\n")
         assert result.exit_code == 0, result.output
 
-        with p.open() as f:
-            assert f.read() == dedent("""\
-            [tool.other]
-            key = "value"
-
-            [tool.pogo]
-            migrations = './migrations'
-            database_config = '{POGO_DATABASE}'
-            schema = 'public'
-            """)
+        content = p.read_text()
+        # Existing content is kept as is, compare the rest as parsed TOML, the quoting style depends on the rtoml version.
+        assert content.startswith('[tool.other]\nkey = "value"\n')
+        assert tomllib.loads(content) == {
+            "tool": {
+                "other": {"key": "value"},
+                "pogo": {
+                    "migrations": "./migrations",
+                    "database_config": "{POGO_DATABASE}",
+                    "schema": "public",
+                },
+            },
+        }
 
     def test_init_overrides(self, cwd, cli_runner):
         result = cli_runner.invoke(
@@ -143,14 +158,16 @@ class TestInit:
         assert result.exit_code == 0, result.output
 
         p = cwd / "pyproject.toml"
-        with p.open() as f:
-            assert f.read() == dedent("""\
-
-            [tool.pogo]
-            migrations = './my-migrations'
-            database_config = '{POSTGRES_DSN}'
-            schema = 'pogo'
-            """)
+        # Compare the parsed TOML, the quoting style depends on the rtoml version.
+        assert tomllib.loads(p.read_text()) == {
+            "tool": {
+                "pogo": {
+                    "migrations": "./my-migrations",
+                    "database_config": "{POSTGRES_DSN}",
+                    "schema": "pogo",
+                },
+            },
+        }
 
     def test_init_already_configured(self, cwd, cli_runner):
         p = cwd / "pyproject.toml"
@@ -1489,16 +1506,17 @@ class TestValidate:
         assert result.exit_code == 0, result.output
         cli_runner.assert_output(
             dedent("""\
-            20210101_01_rando-commit: Expected table name but got None. Line: 1, Column: 10
+            20210101_01_rando-commit: Expected table name but got <token>. Line: 1, Column: 10
             DROP TABLE;
-            20210101_02_rando-commit: Expected table name but got None. Line: 1, Column: 16
+            20210101_02_rando-commit: Expected table name but got <token>. Line: 1, Column: 16
             CREATE INDEX foo;
-            20210101_02_rando-commit: Expected table name but got None. Line: 1, Column: 10
+            20210101_02_rando-commit: Expected table name but got <token>. Line: 1, Column: 10
             DROP INDEX;
             sqlglot failed to parse, falling back to sqlparse.
             Can not extract table from DDL statement in migration 20210101_02_rando-commit, check that table name is not a reserved word.
             DROP AGGREGATE lock;
             """),
+            normalise=normalise_sqlglot_token,
         )
 
     @pytest.mark.usefixtures("migrations", "pyproject")
@@ -1527,16 +1545,17 @@ class TestValidate:
         assert result.exit_code == 0, result.output
         cli_runner.assert_output(
             dedent("""\
-            20210101_01_rando-commit: Expected table name but got None. Line: 1, Column: 16
+            20210101_01_rando-commit: Expected table name but got <token>. Line: 1, Column: 16
             CREATE INDEX foo;
-            20210101_01_rando-commit: Expected table name but got None. Line: 1, Column: 10
+            20210101_01_rando-commit: Expected table name but got <token>. Line: 1, Column: 10
             DROP INDEX;
-            20210101_01_rando-commit: Expected table name but got None. Line: 1, Column: 10
+            20210101_01_rando-commit: Expected table name but got <token>. Line: 1, Column: 10
             DROP TABLE;
             sqlglot failed to parse, falling back to sqlparse.
             Can not extract table from DDL statement in migration 20210101_01_rando-commit, check that table name is not a reserved word.
             DROP AGGREGATE lock;
             """),
+            normalise=normalise_sqlglot_token,
         )
 
     @pytest.mark.usefixtures("migrations", "pyproject")
