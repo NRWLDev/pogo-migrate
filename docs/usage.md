@@ -117,6 +117,7 @@ unmark` will mark a migration as unapplied.
   fall back to configuration.
 - `--dotenv, --no-dotenv` load environment from local `.env` file. (defaults to
   `--no-dotenv`)
+- `--interactive, --no-interactive` confirm all changes. (defaults to `--interactive)
 - `--migration` unmark only this migration id.
 - `--schema` override default schema for migrations being rolled back.
 

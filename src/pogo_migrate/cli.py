@@ -804,6 +804,7 @@ def unmark(
     migration_id: str | None = None,
     database: str | None = None,
     schema: str | None = None,
+    interactive: bool = True,
     verbose: int = 0,
 ) -> None:
     """Mark migrations as unapplied, without rolling back.
@@ -833,7 +834,7 @@ def unmark(
             async with db.transaction():
                 for migration in migrations:
                     if migration.applied:
-                        if not confirm(f"Unmark {migration.id} as applied?"):
+                        if interactive and not confirm(f"Unmark {migration.id} as applied?"):
                             break
 
                         await sql.migration_unapplied(
@@ -1155,6 +1156,12 @@ _unmark.add_argument(
 _unmark.add_argument(
     "--schema",
     help="Schema override.",
+)
+_unmark.add_argument(
+    "--interactive",
+    action=argparse.BooleanOptionalAction,
+    help="Confirm all changes.",
+    default=True,
 )
 
 _yoyo.add_argument(

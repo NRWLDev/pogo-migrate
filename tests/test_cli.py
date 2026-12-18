@@ -2118,6 +2118,27 @@ class TestUnMark:
         assert applied_migrations == {"20210101_01_rando-commit"}
 
     @pytest.mark.usefixtures("migrations", "pyproject")
+    async def test_unmark_migrations_non_interactive(self, cli_runner, migration_file_factory, db_session):
+        await sql.migration_applied(db_session, "20210101_01_rando-commit", "hash", schema_name="public")
+        await sql.migration_applied(db_session, "20210101_02_rando-commit", "hash2", schema_name="public")
+        migration_file_factory(
+            "20210101_01_rando-commit",
+            "sql",
+            "-- commit\n-- depends:\n-- migrate: apply\n-- migrate: rollback\n",
+        )
+        migration_file_factory(
+            "20210101_02_rando-commit",
+            "sql",
+            "-- commit\n-- depends: 20210101_01_rando-commit\n-- migrate: apply\n-- migrate: rollback\n",
+        )
+
+        result = cli_runner.invoke(["unmark", "--no-interactive"])
+
+        assert result.exit_code == 0, result.output
+        cli_runner.assert_output("")
+        assert await sql.get_applied_migrations(db_session, schema_name="public") == set()
+
+    @pytest.mark.usefixtures("migrations", "pyproject")
     async def test_unmark_migration(self, cli_runner, migration_file_factory, db_session):
         await sql.migration_applied(db_session, "20210101_01_rando-commit", "hash", schema_name="public")
         await sql.migration_applied(db_session, "20210101_02_rando-commit", "hash2", schema_name="public")
