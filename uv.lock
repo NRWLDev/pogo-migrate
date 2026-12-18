@@ -303,16 +303,16 @@ wheels = [
 
 [[package]]
 name = "pogo-core"
-version = "0.1.6"
+version = "0.2.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "asyncpg" },
     { name = "sqlglot" },
     { name = "sqlparse" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/f1/97/90dd5a141f438203db2e354d5a54e237fff912fbb03219dbe0599d8fb28d/pogo_core-0.1.6.tar.gz", hash = "sha256:7dd832bdd50c10d74cabb91e0f4d3ac97d560e603315757f9aaec781c9388ab0", size = 76483, upload-time = "2026-09-23T10:59:26.685Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/c6/f2/06b2d54efcfb2af69a6a2eba559fd98678926d5e334b6ddebab374c18f9e/pogo_core-0.2.0.tar.gz", hash = "sha256:37ad4a4b64efb4ff47dc29793e5b7d585ae2967f85eaf1eddbc5d525b6dce779", size = 65869, upload-time = "2026-12-18T15:28:56.001Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/a2/17/138baf84563dd7029ff6d53789ff4a67be04b3f7f0d80ceb17d5565c188f/pogo_core-0.1.6-py3-none-any.whl", hash = "sha256:94c295cca5220f92ebc598a321eee941ecc14096356f647a6e62af7f6bb81314", size = 12539, upload-time = "2026-09-23T10:59:25.764Z" },
+    { url = "https://files.pythonhosted.org/packages/ec/4d/6fed2a00f475f7936900959d6dda7c36ef89ded6481bc34bc46be221541c/pogo_core-0.2.0-py3-none-any.whl", hash = "sha256:81e18edd5e6e4d506a0f27d96b83a22e030612bbc56766fc0dcb8f98e585dd9a", size = 15742, upload-time = "2026-12-18T15:28:54.962Z" },
 ]
 
 [[package]]
@@ -346,7 +346,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "pogo-core", specifier = ">=0.1.6" },
+    { name = "pogo-core", specifier = ">=0.2.0" },
     { name = "python-dotenv", specifier = ">=1.0.0" },
     { name = "rtoml", specifier = ">=0.10" },
     { name = "sqlglot", specifier = ">=25.19" },

@@ -251,7 +251,7 @@ def create_with_editor(config: Config, content: str, extension: str, context: Co
             try:
                 migration = Migration("temporary", Path(tmpfile.name), None)
                 migration.load()
-                message = migration.__doc__
+                message = migration.message
                 break
             except Exception:  # noqa: BLE001
                 context.exception("Error loading migration.")
@@ -538,7 +538,9 @@ def squash_(  # noqa: C901, PLR0912, PLR0915, PLR0913
         latest = migration
         replaced[migration.id] = {"orig": migration}
 
-        _, _, _, _, _, apply_statements, rollback_statements = read_sql_migration(migration.path)
+        parsed_migration = read_sql_migration(migration.path)
+        apply_statements = parsed_migration.apply_statements
+        rollback_statements = parsed_migration.rollback_statements
         for i, apply in enumerate(apply_statements):
             try:
                 parsed = squash.parse_sqlglot(apply, logger=context)
@@ -680,8 +682,8 @@ def validate(
             statements += [c[1].get("query") or c[0][0] for c in mock_asyncpg.fetchrow.call_args_list]
             statements += [c[1].get("query") or c[0][0] for c in mock_asyncpg.fetchval.call_args_list]
         else:
-            _, _, _, _, _, apply_statements, rollback_statements = read_sql_migration(migration.path)
-            statements = apply_statements + rollback_statements
+            parsed_migration = read_sql_migration(migration.path)
+            statements = parsed_migration.apply_statements + parsed_migration.rollback_statements
 
         for statement in statements:
             try:
@@ -722,17 +724,31 @@ def mark(
         schema_name = schema or config.schema
         db = await sql.get_connection(connection_string, schema_name=schema_name)
 
-        migrations = await sql.read_migrations(config.migrations, db, schema_name=schema_name, include_plugins=True)
-        migrations = topological_sort([m.load() for m in migrations if migration_id is None or m.id == migration_id])
+        async with sql.lock(db, context):
+            migrations = await sql.read_migrations(
+                config.migrations,
+                db,
+                schema_name=schema_name,
+                include_plugins=True,
+            )
+            migrations = topological_sort(
+                [m.load() for m in migrations if migration_id is None or m.id == migration_id],
+            )
 
-        async with db.transaction():
-            for migration in migrations:
-                migration.load()
-                if not migration.applied:
-                    if interactive and not confirm(f"Mark {migration.id} as applied?"):
-                        break
+            async with db.transaction():
+                for migration in migrations:
+                    if not migration.applied:
+                        if interactive and not confirm(f"Mark {migration.id} as applied?"):
+                            break
 
-                    await sql.migration_applied(db, migration.id, migration.hash, schema_name=schema_name)
+                        # Plugins with their own schema are tracked against it, as pogo-core applies them.
+                        await sql.migration_applied(
+                            db,
+                            migration.id,
+                            migration.hash,
+                            schema_name=migration.schema_name or schema_name,
+                            plugin=migration.plugin,
+                        )
 
     asyncio.run(_mark())
 
@@ -759,19 +775,28 @@ def unmark(
         schema_name = schema or config.schema
         db = await sql.get_connection(connection_string, schema_name=schema_name)
 
-        migrations = await sql.read_migrations(config.migrations, db, schema_name=schema_name, include_plugins=True)
-        migrations = reversed(
-            topological_sort([m.load() for m in migrations if migration_id is None or m.id == migration_id]),
-        )
+        async with sql.lock(db, context):
+            migrations = await sql.read_migrations(
+                config.migrations,
+                db,
+                schema_name=schema_name,
+                include_plugins=True,
+            )
+            migrations = reversed(
+                topological_sort([m.load() for m in migrations if migration_id is None or m.id == migration_id]),
+            )
 
-        async with db.transaction():
-            for migration in migrations:
-                migration.load()
-                if migration.applied:
-                    if not confirm(f"Unmark {migration.id} as applied?"):
-                        break
+            async with db.transaction():
+                for migration in migrations:
+                    if migration.applied:
+                        if not confirm(f"Unmark {migration.id} as applied?"):
+                            break
 
-                    await sql.migration_unapplied(db, migration.id, schema_name=schema_name)
+                        await sql.migration_unapplied(
+                            db,
+                            migration.id,
+                            schema_name=migration.schema_name or schema_name,
+                        )
 
     asyncio.run(_unmark())
 

@@ -10,8 +10,7 @@ if t.TYPE_CHECKING:
     from pathlib import Path
 
     import asyncpg
-
-    from pogo_migrate.context import Context
+    from pogo_core.types import Logger
 
 logger_ = logging.getLogger(__name__)
 
@@ -27,7 +26,7 @@ async def apply(
     migrations_dir: Path,
     *,
     schema_name: str = "public",
-    logger: Context | logging.Logger | None = None,
+    logger: Logger | None = None,
 ) -> None:
     return await migrate.apply(db, migrations_dir, schema_name=schema_name, logger=logger)
 
@@ -38,6 +37,6 @@ async def rollback(
     *,
     schema_name: str = "public",
     count: int | None = None,
-    logger: Context | logging.Logger | None = None,
+    logger: Logger | None = None,
 ) -> None:
     return await migrate.rollback(db, migrations_dir, schema_name=schema_name, count=count, logger=logger)

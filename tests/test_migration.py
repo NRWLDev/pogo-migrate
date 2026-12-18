@@ -104,9 +104,9 @@ class TestReadSqlMigration:
             -- migrate: rollback
             """),
         )
-        message, depends, _, _, _, _, _ = migration.read_sql_migration(mp)
-        assert message == "migration message"
-        assert depends == "20200101_01_rando-initial-commit"
+        parsed = migration.read_sql_migration(mp)
+        assert parsed.message == "migration message"
+        assert parsed.depends == ["20200101_01_rando-initial-commit"]
 
     def test_metadata_parsed_multiple_dependencies(self, migration_file_factory):
         mp = migration_file_factory(
@@ -122,9 +122,9 @@ class TestReadSqlMigration:
             -- migrate: rollback
             """),
         )
-        message, depends, _, _, _, _, _ = migration.read_sql_migration(mp)
-        assert message == "migration message"
-        assert depends == "20200101_01_rando-initial-commit 20200101_02_rando-initial-commit"
+        parsed = migration.read_sql_migration(mp)
+        assert parsed.message == "migration message"
+        assert parsed.depends == ["20200101_01_rando-initial-commit", "20200101_02_rando-initial-commit"]
 
     async def test_apply_func_created(self, migration_file_factory):
         mp = migration_file_factory(
@@ -145,9 +145,9 @@ class TestReadSqlMigration:
             -- migrate: rollback
             """),
         )
-        _, _, apply, _, _, apply_statements, _ = migration.read_sql_migration(mp)
+        parsed = migration.read_sql_migration(mp)
 
-        assert apply_statements == [
+        assert parsed.apply_statements == [
             "CREATE TABLE table_one();",
             "CREATE TABLE table_two();",
             dedent("""\
@@ -158,7 +158,7 @@ class TestReadSqlMigration:
             );"""),
         ]
         db = mock.Mock(execute=AsyncMock())
-        await apply(db)
+        await parsed.apply(db)
         assert db.execute.call_args_list == [
             mock.call("CREATE TABLE table_one();"),
             mock.call("CREATE TABLE table_two();"),
@@ -195,9 +195,9 @@ class TestReadSqlMigration:
             -- final comment
             """),
         )
-        _, _, _, rollback, _, _, rollback_statements = migration.read_sql_migration(mp)
+        parsed = migration.read_sql_migration(mp)
 
-        assert rollback_statements == [
+        assert parsed.rollback_statements == [
             "DROP TABLE table_two;",
             "DROP TABLE table_one;",
             dedent("""\
@@ -209,7 +209,7 @@ class TestReadSqlMigration:
             "-- final comment;",
         ]
         db = mock.Mock(execute=AsyncMock())
-        await rollback(db)
+        await parsed.rollback(db)
         assert db.execute.call_args_list == [
             mock.call("DROP TABLE table_two;"),
             mock.call("DROP TABLE table_one;"),
@@ -248,25 +248,10 @@ class TestReadSqlMigration:
 
             """),
         )
-        _, _, _, _, in_transaction, _, _ = migration.read_sql_migration(mp)
-        assert in_transaction == expected
+        assert migration.read_sql_migration(mp).use_transaction == expected
 
 
 class TestMigration:
-    def test_migrations_superset_tracked(self):
-        m = migration.Migration("20210101_01_rando-commit", Path("20210101_01_rando-commit.sql"), set())
-        m2 = migration.Migration("20210101_02_rando-commit", Path("20210101_02_rando-commit.sql"), set())
-        m3 = migration.Migration("20210101_03_rando-commit", Path("20210101_03_rando-commit.sql"), set())
-
-        expected = {
-            "20210101_01_rando-commit": m,
-            "20210101_02_rando-commit": m2,
-            "20210101_03_rando-commit": m3,
-        }
-        assert m._Migration__migrations == expected
-        assert m2._Migration__migrations == expected
-        assert m3._Migration__migrations == expected
-
     def test_applied(self):
         m = migration.Migration(
             "20210101_01_rando-commit",
@@ -313,8 +298,8 @@ class TestMigration:
         m.load()
         m2.load()
 
-        assert m.depends == set()
-        assert m2.depends == {m}
+        assert m.depends_ids == set()
+        assert m2.depends_ids == {m.id}
 
     def test_depends_with_multiple_dependencies(self, migration_file_factory):
         mp = migration_file_factory(
@@ -359,9 +344,9 @@ class TestMigration:
         m2.load()
         m3.load()
 
-        assert m.depends == set()
-        assert m2.depends == set()
-        assert m3.depends == {m, m2}
+        assert m.depends_ids == set()
+        assert m2.depends_ids == set()
+        assert m3.depends_ids == {m.id, m2.id}
 
     def test_depends_ids(self, migration_file_factory):
         mp = migration_file_factory(
@@ -451,7 +436,7 @@ class TestMigration:
         )
         m = migration.Migration(mp.stem, mp, set())
         m.load()
-        assert m._doc == "migration message"
+        assert m.message == "migration message"
         assert inspect.iscoroutinefunction(m._apply)
         assert inspect.iscoroutinefunction(m._rollback)
 
@@ -477,8 +462,8 @@ class TestMigration:
         )
         m = migration.Migration(mp.stem, mp, set())
         m.load()
-        assert m._use_transaction is False
-        assert m._doc == "migration message"
+        assert m.use_transaction is False
+        assert m.message == "migration message"
         assert inspect.getsource(m._apply) == dedent("""\
         async def apply(db):
             await db.execute("CREATE TABLE table_one();")
@@ -528,7 +513,7 @@ class TestMigration:
             == "Could not import migration from '20210101_01_rando-migration-message.csv': ModuleSpec not found"
         )
 
-    def test_load_invalid_dependency(self, migration_file_factory):
+    def test_load_records_unresolved_dependency(self, migration_file_factory):
         mp = migration_file_factory(
             "20210101_01_rando-migration-message",
             "sql",
@@ -540,16 +525,9 @@ class TestMigration:
             -- migrate: rollback
             """),
         )
-        m = migration.Migration(mp.stem, mp, set())
-        with pytest.raises(exceptions.BadMigrationError) as e:
-            m.load()
+        m = migration.Migration(mp.stem, mp, set()).load()
 
-        assert str(e.value) == "Could not resolve dependencies for '20210101_01_rando-migration-message.sql'"
-
-    def test_doc(self):
-        m = migration.Migration("id", Path("20210101_01_rando-commit.sql"), set())
-        m._doc = "a migration message"
-        assert m.__doc__ == "a migration message"
+        assert m.depends_ids == {"20200101_01_rando-unknown-migration"}
 
 
 class TestTopologicalSort:

@@ -10,7 +10,7 @@ from unittest import mock
 
 import nest_asyncio2
 import pytest
-from pogo_core.util import sql
+from pogo_core.util import plugins, sql
 
 from pogo_migrate import cli
 from tests.util import AsyncMock
@@ -1860,6 +1860,61 @@ class TestMark:
             "20210101_02_rando-commit",
             "20210101_03_rando-commit",
         }
+
+
+class TestMarkPlugins:
+    """mark and unmark record plugin migrations as pogo-core applies them."""
+
+    @pytest.fixture(autouse=True)
+    def _plugin(self, cwd, monkeypatch, migration_file_factory):
+        plugin_migrations = cwd / "plugin_migrations"
+        plugin_migrations.mkdir()
+        (plugin_migrations / "20250101_01_rando-plugin.sql").write_text(
+            "-- plugin\n-- depends:\n\n-- migrate: apply\n-- migrate: rollback\n",
+        )
+        migration_file_factory(
+            "20210101_01_rando-commit",
+            "sql",
+            "-- commit\n-- depends:\n-- migrate: apply\n-- migrate: rollback\n",
+        )
+        monkeypatch.setattr(
+            plugins,
+            "discover_migrations",
+            mock.Mock(return_value=[("owner", plugins.Plugin(plugin_migrations, schema="owned"))]),
+        )
+
+    async def recorded(self, db_session):
+        stmt = "SELECT migration_id, schema_name, plugin FROM public._pogo_migration ORDER BY migration_id"
+        return [tuple(r) for r in await db_session.fetch(stmt)]
+
+    @pytest.mark.usefixtures("pyproject")
+    async def test_mark_records_plugin_schema(self, cli_runner, db_session, monkeypatch):
+        lock = mock.Mock(wraps=sql.lock)
+        monkeypatch.setattr(sql, "lock", lock)
+
+        result = cli_runner.invoke(["mark", "--no-interactive"])
+
+        assert result.exit_code == 0, result.output
+        assert await self.recorded(db_session) == [
+            ("20210101_01_rando-commit", "public", ""),
+            ("20250101_01_rando-plugin", "owned", "owner"),
+        ]
+        # ensure_pogo_sync takes the lock without a logger; the command passes its context.
+        assert [len(c.args) for c in lock.call_args_list] == [1, 2]
+
+    @pytest.mark.usefixtures("pyproject")
+    async def test_unmark_removes_from_plugin_schema(self, cli_runner, db_session, monkeypatch):
+        await sql.migration_applied(db_session, "20210101_01_rando-commit", "hash", schema_name="public")
+        await sql.migration_applied(db_session, "20250101_01_rando-plugin", "hash", schema_name="owned", plugin="owner")
+        lock = mock.Mock(wraps=sql.lock)
+        monkeypatch.setattr(sql, "lock", lock)
+
+        result = cli_runner.invoke(["unmark", "-m", "20250101_01_rando-plugin"], stdin="y\n")
+
+        assert result.exit_code == 0, result.output
+        assert await self.recorded(db_session) == [("20210101_01_rando-commit", "public", "")]
+        # ensure_pogo_sync takes the lock without a logger; the command passes its context.
+        assert [len(c.args) for c in lock.call_args_list] == [1, 2]
 
 
 class TestUnMark:
