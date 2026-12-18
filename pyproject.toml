@@ -49,7 +49,7 @@ dev = [
     "pytest-cov >= 7.0.0",
     "pytest-env >= 0.8.1",
     # Style
-    "ruff >= 0.17.7",
+    "ruff >= 0.17.8",
     "prek>=0.5.3",
     "ty >= 1.0.0",
     # release
@@ -139,6 +139,7 @@ sort_commits = "newest"
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 addopts = [
     "--random-order",

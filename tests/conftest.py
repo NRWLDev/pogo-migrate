@@ -192,8 +192,9 @@ class CliRunner:
         output = re.sub(r"\s+\n", "\n", output)
         return textwrap.dedent(output).strip()
 
-    def assert_output(self, expected):
-        assert self._clean_output(self.result.output) == self._clean_output(expected)
+    def assert_output(self, expected, *, normalise: cabc.Callable[[str], str] | None = None):
+        output = normalise(self.result.output) if normalise else self.result.output
+        assert self._clean_output(output) == self._clean_output(expected)
 
 
 @pytest.fixture
