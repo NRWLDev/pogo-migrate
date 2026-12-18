@@ -25,6 +25,20 @@ plugin = Plugin(
 )
 ```
 
+### Plugin schemas
+
+A plugin that defines a `schema` owns it: its migrations run with the
+`search_path` set to that schema (created if it does not exist), and are
+tracked against it, so they are applied once regardless of the schema the host
+project migrates. The search path is set to the plugin schema alone, so refer
+to objects elsewhere (such as extension functions in `public`) with their
+schema. A plugin without a `schema` runs in, and is tracked against, the host
+project's schema.
+
+The plugin name and schema of every applied migration are recorded in
+`public._pogo_migration`, and `pogo mark`/`pogo unmark` record plugin
+migrations the same way.
+
 ## Plugin configuration
 
 To expose the migrations to the installing code (and allow `pogo` to pick up

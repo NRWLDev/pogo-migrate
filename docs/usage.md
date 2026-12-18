@@ -66,6 +66,12 @@ Supported flags:
 - `--schema` override default schema for migrations being applied.
 - `--create-schema` optional flag to create the schema before running initial migrations.
 
+Only one `pogo apply`, `rollback`, `mark` or `unmark` runs against a database
+at a time: each takes a Postgres advisory lock, and a second run waits for the
+first to finish (then finds nothing left to apply). This makes an accidental
+overlap harmless; migrating from one place, with other processes waiting for it
+to succeed, is still the recommended set-up.
+
 ### Marking a migration as applied
 
 In some scenarios a migration will be added to track changes to the database

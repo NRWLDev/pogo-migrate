@@ -81,7 +81,7 @@ def test_remove_no_parent_with_dependent(migration_file_factory, context):
 
     squash.remove(context, m, m2)
 
-    assert m2.depends == set()
+    assert m2.depends_ids == set()
 
 
 def test_remove_python_no_parent_with_dependent(migration_file_factory, context):
@@ -132,7 +132,7 @@ def test_remove_python_no_parent_with_dependent(migration_file_factory, context)
 
     squash.remove(context, m, m2)
 
-    assert m2.depends == set()
+    assert m2.depends_ids == set()
 
 
 def test_remove_with_parent_with_dependent(migration_file_factory, context):
@@ -180,7 +180,7 @@ def test_remove_with_parent_with_dependent(migration_file_factory, context):
 
     squash.remove(context, m2, m3)
 
-    assert m3.depends == {m}
+    assert m3.depends_ids == {m.id}
 
 
 def test_write_short_circuits_for_file_squashed_to_self():
