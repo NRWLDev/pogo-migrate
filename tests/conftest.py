@@ -9,7 +9,7 @@ from typing import Any, BinaryIO, NamedTuple, TextIO
 
 import asyncpg
 import pytest
-import rtoml
+import tomli_w
 from pogo_core.util import sql
 
 import pogo_migrate.cli
@@ -43,7 +43,7 @@ def pyproject_factory(cwd):
 
         with p.open("w") as f:
             f.write(
-                rtoml.dumps(
+                tomli_w.dumps(
                     {
                         "tool": {
                             "pogo": configuration,
