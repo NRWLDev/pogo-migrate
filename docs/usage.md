@@ -160,6 +160,55 @@ unapplied migrations.
 $ pogo history --unapplied --simple | wc -l
 ```
 
+## Search migrations
+
+`pogo search` finds the migrations containing some text, in their apply and
+rollback sections, and shows the matching lines like `git grep`: each
+migration's id, then its matches grouped by section, with line numbers and a
+little context. Useful for finding where a view, table or column was changed,
+or what a definition looked like a few versions ago (in the rollback of the
+migration that changed it).
+
+```bash
+$ pogo search "MATERIALIZED VIEW public.project_stats" -C 1
+A 20240101_01_abcde-create-project-stats
+apply
+5: CREATE MATERIALIZED VIEW public.project_stats AS
+6-     SELECT
+
+A 20240102_01_fghij-project-stats-by-month
+apply
+ 7- DROP MATERIALIZED VIEW public.project_stats;
+ 8-
+ 9: CREATE MATERIALIZED VIEW public.project_stats AS
+10-     SELECT
+rollback
+24- DROP MATERIALIZED VIEW public.project_stats;
+25-
+26: CREATE MATERIALIZED VIEW public.project_stats AS
+27-     SELECT
+```
+
+Matching lines are shown as `<line>: <text>`, context as `<line>- <text>`, and
+`--` separates groups of lines that are not adjacent. Python migrations are
+searched as plain text, and plugin migrations are not searched.
+
+If a database is configured, migrations are listed in the order they were
+applied (then any unapplied ones), with their status, U (unapplied) or A
+(applied); migrations that don't depend on each other can be applied in either
+order. Without a database they are listed in dependency order. The command
+exits with 1 when no migration matches.
+
+- `--regex` treat the pattern as a regular expression instead of plain text.
+- `-i, --ignore-case` ignore case when matching.
+- `-C, --context` lines of context around each match (default 2).
+- `-l, --names-only` only list the matching migrations.
+- `--color` `auto` (only on a terminal, and not when `NO_COLOR` is set), `always`
+  or `never`.
+- `-d, --database` optional database dsn to connect to, if not provided will
+  fall back to configuration.
+- `--schema` override default schema.
+
 ## Managing migrations
 
 These commands are mostly experimental and should be used with caution.  They
