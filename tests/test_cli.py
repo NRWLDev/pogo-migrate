@@ -2788,6 +2788,74 @@ class TestSquash:
         DROP TABLE one;
         """)
 
+    def test_prompt_update_shows_neighbouring_statements(self, migration_file_factory, cli_runner):
+        migration_file_factory(
+            "20210101_01_abcd-first-migration",
+            "sql",
+            dedent("""
+            -- commit
+            -- depends:
+
+            -- migrate: apply
+            CREATE TABLE one (id INT);
+            -- migrate: rollback
+            DROP TABLE one;
+            """),
+        )
+        new = migration_file_factory(
+            "20210101_02_efgh-second-migration",
+            "sql",
+            dedent("""
+            -- commit
+            -- depends: 20210101_01_abcd-first-migration
+
+            -- migrate: apply
+            UPDATE one SET id = 1;
+            INSERT INTO one (id) VALUES (2);
+            -- migrate: rollback
+            DELETE FROM one;
+            """),
+        )
+
+        result = cli_runner.invoke(["squash", "--update-prompt"], stdin="n\n")
+        assert result.exit_code == 0, result.output
+        # The update is the first statement: nothing is shown before it.
+        cli_runner.assert_output(
+            dedent("""
+
+            >> UPDATE one SET id = 1;
+               INSERT INTO one (id) VALUES (2);
+
+            Include update statement [Y/n]: n
+            """),
+        )
+        assert new.read_text() == dedent("""\
+        -- commit
+        -- depends:
+
+        -- squashed: 20210101_01_abcd-first-migration
+
+        -- migrate: apply
+
+        -- Squash one statements.
+
+        CREATE TABLE one (id INT);
+
+        -- Squash data statements.
+
+        INSERT INTO one (id) VALUES (2);
+
+        -- migrate: rollback
+
+        -- Squash data statements.
+
+        DELETE FROM one;
+
+        -- Squash one statements.
+
+        DROP TABLE one;
+        """)
+
     def test_python_and_non_transaction_skipped(self, migration_file_factory, cli_runner, migrations):
         migration_file_factory(
             "20210101_01_abcd-first-migration",
