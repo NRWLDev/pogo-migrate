@@ -1,5 +1,34 @@
 # Changelog
 
+## v0.5.0 - 2026-12-19
+
+### Bug fixes
+
+- **Breaking** Require --all to roll back every migration and keep -m for --message only [#72](https://github.com/NRWLDev/pogo-migrate/issues/72) [[c8766ae](https://github.com/NRWLDev/pogo-migrate/commit/c8766aeaac365572d262ff3dcadfdfcb8bbe226d)]
+- Fix yoyo history copy, prefix matching in remove, unclosed connections and small CLI bugs [#71](https://github.com/NRWLDev/pogo-migrate/issues/71) [[6567abd](https://github.com/NRWLDev/pogo-migrate/commit/6567abdc3f19ee9e761fc834703d9962b822f75b)]
+- Support pogo-core 0.2 and record plugin migrations correctly in mark and unmark [#74](https://github.com/NRWLDev/pogo-migrate/issues/74) [#70](https://github.com/NRWLDev/pogo-migrate/issues/70) [[0aed00e](https://github.com/NRWLDev/pogo-migrate/commit/0aed00edfc43728ed9bf57c7d04cfd6eaa102230)]
+
+### Features and Improvements
+
+- Add --interactive/--no-interactive to unmark [#73](https://github.com/NRWLDev/pogo-migrate/issues/73) [[41a5311](https://github.com/NRWLDev/pogo-migrate/commit/41a53110cd59da6ebd3575e28bf07a6999f2a6ae)]
+- **Breaking** Drop support for Python 3.10 [[5c823f9](https://github.com/NRWLDev/pogo-migrate/commit/5c823f96637b6a0f0bc34b25d1fb3f4ba08cfb12)]
+
+### Miscellaneous
+
+- Refresh uv.lock dependencies and add Dependabot [[7b85804](https://github.com/NRWLDev/pogo-migrate/commit/7b8580417072ac00a8e3a65d8d898ef5a25e39cc)]
+- Bump the package version in uv.lock on release [[852c8d1](https://github.com/NRWLDev/pogo-migrate/commit/852c8d17a7c7924bc83b15f9d35eceedf1c7c2de)]
+- Drop redundant ruff ignores [[04a6858](https://github.com/NRWLDev/pogo-migrate/commit/04a68585a40bb3e767da56dbaff190a070b33651)]
+- Align ruff versions and drop preview formatting [[a971a43](https://github.com/NRWLDev/pogo-migrate/commit/a971a43ff57984b7f685c0c57b20ce3c5c2359a4)]
+- Align git-cliff configuration with the other repositories [[fd07565](https://github.com/NRWLDev/pogo-migrate/commit/fd07565cffb62a0132a58beb1b4de2025e5bea83)]
+- Give local test infrastructure unique ports and names [[5e75f86](https://github.com/NRWLDev/pogo-migrate/commit/5e75f86685acf408128db471fd3f450952c8674d)]
+- Upgrade ty to 1.x and use the astral ty pre-commit hook [[2455353](https://github.com/NRWLDev/pogo-migrate/commit/2455353abf23d089e31c6e3a06ecc002111b6368)]
+- Drop macOS from most test matrices and cancel superseded runs [[69947a2](https://github.com/NRWLDev/pogo-migrate/commit/69947a2b041fd39516a69d304a6a0cf7203ea91c)]
+- Set up Python 3.10 instead of 3.9 in workflows [[3c9d126](https://github.com/NRWLDev/pogo-migrate/commit/3c9d12634166ee2d0d0a988874c526037e3ccfcc)]
+
+### Refactor
+
+- **Breaking** Split the CLI into a commands package and remove the pogo-core re-exports [#74](https://github.com/NRWLDev/pogo-migrate/issues/74) [[939ee6c](https://github.com/NRWLDev/pogo-migrate/commit/939ee6c013177a936faee483dbf8d0501d778ce3)]
+
 ## v0.4.7 - 2026-09-23
 
 ### Features and Improvements
