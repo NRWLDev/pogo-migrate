@@ -52,7 +52,7 @@ def group_statements(
     for i, statement in enumerate(statements):
         try:
             parsed = squash.parse_sqlglot(statement, logger=context)
-        except squash.ParseError as e:  # pragma: no cover
+        except squash.ParseError as e:
             context.exception("%s: %s", migration.id, str(e))
             context.warn(statement)
             raise SystemExit(1) from e

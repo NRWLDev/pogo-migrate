@@ -1907,8 +1907,8 @@ class TestMark:
         }
 
 
-class TestMarkPlugins:
-    """mark and unmark record plugin migrations as pogo-core applies them."""
+class TestPlugins:
+    """Commands that read migration state see plugin migrations where pogo-core applies them."""
 
     @pytest.fixture(autouse=True)
     def _plugin(self, cwd, monkeypatch, migration_file_factory):
@@ -1926,6 +1926,22 @@ class TestMarkPlugins:
             plugins,
             "discover_migrations",
             mock.Mock(return_value=[("owner", plugins.Plugin(plugin_migrations, schema="owned"))]),
+        )
+
+    @pytest.mark.usefixtures("pyproject")
+    async def test_history_shows_plugin(self, cli_runner, db_session):
+        await sql.migration_applied(db_session, "20250101_01_rando-plugin", "hash", schema_name="owned", plugin="owner")
+
+        result = cli_runner.invoke(["history"])
+
+        assert result.exit_code == 0, result.output
+        cli_runner.assert_output(
+            dedent("""\
+            STATUS    ID                        FORMAT    PLUGIN
+            --------  ------------------------  --------  --------
+            U         20210101_01_rando-commit  sql
+            A         20250101_01_rando-plugin  sql       owner
+            """),
         )
 
     async def recorded(self, db_session):
@@ -2552,6 +2568,14 @@ class TestConnectionClosed:
 
 
 class TestHelp:
+    def test_no_command_prints_help(self, cli_runner):
+        result = cli_runner.invoke([])
+
+        assert result.exit_code == 0
+        assert result.output.startswith("usage: pogo [OPTIONS] COMMAND [ARGS]...")
+        for command in ("init", "new", "history", "apply", "rollback", "mark", "unmark", "migrate-yoyo"):
+            assert f"\n    {command} " in result.output
+
     def test_no_default_none(self, cli_runner):
         result = cli_runner.invoke(["remove", "--help"])
 
@@ -2855,6 +2879,23 @@ class TestSquash:
 
         DROP TABLE one;
         """)
+
+    def test_unparsable_statement_errors(self, migration_file_factory, cli_runner):
+        original = migration_file_factory(
+            "20210101_01_abcd-first-migration",
+            "sql",
+            "-- commit\n-- depends:\n\n-- migrate: apply\nCREATE TABLE one (id INT);\n-- migrate: rollback\nDROP TABLE;\n",
+        )
+        contents = original.read_text()
+
+        result = cli_runner.invoke(["squash"])
+
+        assert result.exit_code == 1, result.output
+        cli_runner.assert_output(
+            "20210101_01_abcd-first-migration: Expected table name but got <token>. Line: 1, Column: 10\n",
+            normalise=normalise_sqlglot_token,
+        )
+        assert original.read_text() == contents
 
     def test_python_and_non_transaction_skipped(self, migration_file_factory, cli_runner, migrations):
         migration_file_factory(

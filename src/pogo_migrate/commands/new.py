@@ -53,8 +53,7 @@ migration_sql_template: str = dedent(
 
 
 def retry(context: Context) -> str:
-    choice = ""
-    while choice == "":
+    while True:
         choice = prompt("Retry editing? [Ynqh]", default="y")
         if choice == "q":
             raise SystemExit(0)
@@ -67,10 +66,6 @@ n: save the migration as-is, without re-editing
 q: quit without saving the migration
 h: show this help
 """)
-        choice = ""
-
-    # Unreachable
-    return ""  # pragma: no cover
 
 
 def unchanged(path: Path, content: str) -> bool:
