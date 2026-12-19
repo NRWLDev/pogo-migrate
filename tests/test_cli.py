@@ -16,6 +16,7 @@ from pogo_core.util import plugins, sql
 
 from pogo_migrate.commands import common
 from pogo_migrate.commands import new as new_command
+from pogo_migrate.commands import search as search_command
 from tests.util import AsyncMock
 
 # sqlglot's parse errors name the unexpected token, and its wording varies between versions (`got None` before 30,
@@ -3302,3 +3303,240 @@ class TestSquash:
 
         DROP TABLE one; -- source: 20210101_01_abcd-first-migration
         """)
+
+
+class TestSearch:
+    @pytest.fixture
+    def view_history(self, migration_file_factory):
+        migration_file_factory(
+            "20210101_01_abcde-create-stats",
+            "sql",
+            dedent("""\
+            -- create stats
+            -- depends:
+
+            -- migrate: apply
+            CREATE MATERIALIZED VIEW stats AS
+                SELECT day
+                FROM project;
+
+            CREATE INDEX ix_stats_day ON stats (day);
+
+            -- migrate: rollback
+            DROP INDEX ix_stats_day;
+            DROP MATERIALIZED VIEW stats;
+            """),
+        )
+        migration_file_factory(
+            "20210102_01_abcde-stats-by-month",
+            "sql",
+            dedent("""\
+            -- stats by month
+            -- depends: 20210101_01_abcde-create-stats
+
+            -- migrate: apply
+            DROP MATERIALIZED VIEW stats;
+            CREATE MATERIALIZED VIEW stats AS
+                SELECT day, month
+                FROM project;
+
+            -- migrate: rollback
+            DROP MATERIALIZED VIEW stats;
+            CREATE MATERIALIZED VIEW stats AS
+                SELECT day
+                FROM project;
+            """),
+        )
+        migration_file_factory(
+            "20210103_01_abcde-refresh-stats",
+            "py",
+            dedent('''\
+            """refresh stats"""
+
+            __depends__ = ["20210102_01_abcde-stats-by-month"]
+
+
+            async def apply(db):
+                await db.execute("REFRESH MATERIALIZED VIEW stats")
+
+
+            async def rollback(db):
+                pass
+            '''),
+        )
+
+    @pytest.mark.usefixtures("pyproject_no_database", "view_history")
+    def test_matches_with_context_in_dependency_order(self, cli_runner):
+        result = cli_runner.invoke(["search", "MATERIALIZED VIEW stats", "-C", "1"])
+
+        assert result.exit_code == 0, result.output
+        cli_runner.assert_output(
+            dedent("""\
+            20210101_01_abcde-create-stats
+            apply
+             5: CREATE MATERIALIZED VIEW stats AS
+             6-     SELECT day
+            rollback
+            12- DROP INDEX ix_stats_day;
+            13: DROP MATERIALIZED VIEW stats;
+
+            20210102_01_abcde-stats-by-month
+            apply
+             5: DROP MATERIALIZED VIEW stats;
+             6: CREATE MATERIALIZED VIEW stats AS
+             7-     SELECT day, month
+            rollback
+            11: DROP MATERIALIZED VIEW stats;
+            12: CREATE MATERIALIZED VIEW stats AS
+            13-     SELECT day
+
+            20210103_01_abcde-refresh-stats
+            6- async def apply(db):
+            7:     await db.execute("REFRESH MATERIALIZED VIEW stats")
+            8-
+            """),
+        )
+
+    @pytest.mark.usefixtures("pyproject_no_database", "view_history")
+    def test_separated_groups(self, cli_runner):
+        result = cli_runner.invoke(["search", "stats", "-C", "0"])
+
+        assert result.exit_code == 0, result.output
+        cli_runner.assert_output(
+            dedent("""\
+            20210101_01_abcde-create-stats
+            apply
+             5: CREATE MATERIALIZED VIEW stats AS
+            --
+             9: CREATE INDEX ix_stats_day ON stats (day);
+            rollback
+            12: DROP INDEX ix_stats_day;
+            13: DROP MATERIALIZED VIEW stats;
+
+            20210102_01_abcde-stats-by-month
+            apply
+             5: DROP MATERIALIZED VIEW stats;
+             6: CREATE MATERIALIZED VIEW stats AS
+            rollback
+            11: DROP MATERIALIZED VIEW stats;
+            12: CREATE MATERIALIZED VIEW stats AS
+
+            20210103_01_abcde-refresh-stats
+            1: \"\"\"refresh stats\"\"\"
+            --
+            3: __depends__ = ["20210102_01_abcde-stats-by-month"]
+            --
+            7:     await db.execute("REFRESH MATERIALIZED VIEW stats")
+            """),
+        )
+
+    @pytest.mark.usefixtures("pyproject", "view_history")
+    async def test_applied_order_and_status(self, cli_runner, db_session):
+        # Applied out of dependency order, as two independent heads could be.
+        await sql.migration_applied(db_session, "20210102_01_abcde-stats-by-month", "hash2", schema_name="public")
+        await sql.migration_applied(db_session, "20210101_01_abcde-create-stats", "hash1", schema_name="public")
+
+        result = cli_runner.invoke(["search", "SELECT day", "-C", "0", "--names-only"])
+
+        assert result.exit_code == 0, result.output
+        cli_runner.assert_output(
+            dedent("""\
+            A 20210102_01_abcde-stats-by-month
+            A 20210101_01_abcde-create-stats
+            """),
+        )
+
+    @pytest.mark.usefixtures("pyproject", "view_history")
+    async def test_status_in_heading(self, cli_runner, db_session):
+        await sql.migration_applied(db_session, "20210101_01_abcde-create-stats", "hash1", schema_name="public")
+
+        result = cli_runner.invoke(["search", "ix_stats_day ON", "-C", "0"])
+
+        assert result.exit_code == 0, result.output
+        cli_runner.assert_output(
+            dedent("""\
+            A 20210101_01_abcde-create-stats
+            apply
+            9: CREATE INDEX ix_stats_day ON stats (day);
+            """),
+        )
+
+    @pytest.mark.usefixtures("pyproject_no_database", "view_history")
+    def test_names_only_without_status(self, cli_runner):
+        result = cli_runner.invoke(["search", "REFRESH", "-l"])
+
+        assert result.exit_code == 0, result.output
+        cli_runner.assert_output("20210103_01_abcde-refresh-stats")
+
+    @pytest.mark.usefixtures("pyproject_no_database", "view_history")
+    def test_ignore_case(self, cli_runner):
+        assert cli_runner.invoke(["search", "refresh materialized", "-l"]).exit_code == 1
+
+        result = cli_runner.invoke(["search", "refresh materialized", "-l", "-i"])
+
+        assert result.exit_code == 0, result.output
+        cli_runner.assert_output("20210103_01_abcde-refresh-stats")
+
+    @pytest.mark.usefixtures("pyproject_no_database", "view_history")
+    def test_regex(self, cli_runner):
+        result = cli_runner.invoke(["search", r"ix_\w+ ON", "--regex", "-C", "0"])
+
+        assert result.exit_code == 0, result.output
+        cli_runner.assert_output(
+            dedent("""\
+            20210101_01_abcde-create-stats
+            apply
+            9: CREATE INDEX ix_stats_day ON stats (day);
+            """),
+        )
+
+    @pytest.mark.usefixtures("pyproject_no_database", "view_history")
+    def test_invalid_regex(self, cli_runner):
+        result = cli_runner.invoke(["search", "(day", "--regex"])
+
+        assert result.exit_code == 1
+        cli_runner.assert_output("Invalid regex '(day': missing ), unterminated subpattern at position 0")
+
+    @pytest.mark.usefixtures("pyproject_no_database", "view_history")
+    def test_no_match(self, cli_runner):
+        result = cli_runner.invoke(["search", "nothing"])
+
+        assert result.exit_code == 1
+        cli_runner.assert_output("No migrations match 'nothing'.")
+
+    @pytest.mark.usefixtures("pyproject_no_database", "view_history")
+    def test_negative_context_rejected(self, cli_runner):
+        result = cli_runner.invoke(["search", "stats", "-C", "-1"])
+
+        assert result.exit_code == 2  # noqa: PLR2004 argparse's usage error
+        assert "invalid count: '-1', must be 0 or more" in cli_runner.err
+
+    @pytest.mark.usefixtures("pyproject_no_database", "view_history")
+    def test_colour(self, cli_runner):
+        result = cli_runner.invoke(["search", "ix_stats_day ON", "-C", "0", "--color", "always"])
+
+        assert result.exit_code == 0, result.output
+        assert result.output == (
+            "\033[1m20210101_01_abcde-create-stats\033[0m\n"
+            "\033[36mapply\033[0m\n"
+            "\033[32m9\033[0m: CREATE INDEX \033[1;31mix_stats_day ON\033[0m stats (day);\n"
+        )
+
+    @pytest.mark.parametrize(
+        ("color", "tty", "no_color", "expected"),
+        [
+            ("always", False, True, True),
+            ("never", True, False, False),
+            ("auto", True, False, True),
+            ("auto", True, True, False),
+            ("auto", False, False, False),
+        ],
+    )
+    def test_use_colour(self, monkeypatch, color, tty, no_color, expected):
+        monkeypatch.setattr(sys.stdout, "isatty", lambda: tty)
+        if no_color:
+            monkeypatch.setenv("NO_COLOR", "1")
+        else:
+            monkeypatch.delenv("NO_COLOR", raising=False)
+
+        assert search_command.use_colour(color) is expected
