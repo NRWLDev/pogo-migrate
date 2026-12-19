@@ -67,6 +67,34 @@ from pogo_core.util import migrate, sql
 migrations_dir = Path("path/to/migrations")
 conn = await sql.get_connection(database_dsn)
 
-await migrate.apply(db=conn, migrations_dir=migrations_dir, include_plugins=True)
-await migrate.rollback(db=conn, migrations_dir=migrations_dir, include_plugins=True)
+await migrate.apply(db=conn, migrations_dir=migrations_dir, schema_name="public", include_plugins=True)
+await migrate.rollback(db=conn, migrations_dir=migrations_dir, schema_name="public", include_plugins=True)
 ```
+
+## Applying a plugin's migrations directly
+
+A plugin can also apply its own migrations, for projects that don't run
+`pogo apply`. Pass the plugin's migrations directory, the schema its
+migrations are tracked against (the plugin's `schema`, or the host project's
+when it has none) and, from pogo-core 0.2.2, its entry point name as `plugin`.
+The migrations are then recorded exactly as `pogo apply` records them, so
+either can be used on the same database.
+
+```python
+from pathlib import Path
+
+from pogo_core.util import migrate
+
+MIGRATIONS = Path(__file__).parent / "migrations"
+
+await migrate.apply(conn, MIGRATIONS, schema_name="auth", plugin="name")
+await migrate.rollback(conn, MIGRATIONS, schema_name="auth")
+```
+
+Rollback needs no plugin name: it removes migrations by schema and id.
+
+Applied this way, the migrations run with the connection's own `search_path`,
+and the plugin's schema is not created for them. Create the schema in the
+first migration (`CREATE SCHEMA IF NOT EXISTS auth;`, since `pogo apply`
+creates it first) and refer to its objects with their schema
+(`auth.access_keys`), so the migrations behave the same either way.
