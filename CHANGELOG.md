@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.5.1 - 2026-12-19
+
+### Refactor
+
+- Deprecate pogo_migrate.testing in favour of pogo-core's testing helpers [#21](https://github.com/NRWLDev/pogo-migrate/issues/21) [#21](https://github.com/NRWLDev/pogo-migrate/issues/21) [#81](https://github.com/NRWLDev/pogo-migrate/issues/81) [[e48fab2](https://github.com/NRWLDev/pogo-migrate/commit/e48fab2d5c2dbb755469d348977014e5809e61c5)]
+
 ## v0.5.0 - 2026-12-19
 
 ### Bug fixes
