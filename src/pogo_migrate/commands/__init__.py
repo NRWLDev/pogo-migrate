@@ -11,6 +11,7 @@ from pogo_migrate.commands import (
     remove,
     rollback,
     squash,
+    unmark,
     validate,
 )
 from pogo_migrate.commands.common import Command
@@ -25,8 +26,8 @@ COMMANDS: list[Command] = [
     squash.COMMAND,
     clean.COMMAND,
     validate.COMMAND,
-    mark.MARK,
-    mark.UNMARK,
+    mark.COMMAND,
+    unmark.COMMAND,
     migrate_yoyo.COMMAND,
 ]
 

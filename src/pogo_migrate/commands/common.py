@@ -124,3 +124,27 @@ class HelpFormatter(argparse.RawDescriptionHelpFormatter):
         if help_ and action.default not in {argparse.SUPPRESS, None}:
             help_ += f" (default: {action.default})"
         return help_
+
+
+async def selected_migrations(
+    db: asyncpg.Connection,
+    config: Config,
+    *,
+    schema_name: str,
+    migration_id: str | None,
+) -> list[Migration]:
+    """Read the migrations, plugins included, or only `migration_id`, in dependency order."""
+    migrations = await sql.read_migrations(config.migrations, db, schema_name=schema_name, include_plugins=True)
+    return topological_sort([m.load() for m in migrations if migration_id is None or m.id == migration_id])
+
+
+def add_mark_arguments(parser: argparse.ArgumentParser, *, verb: str) -> None:
+    """Add the arguments shared by `mark` and `unmark`."""
+    parser.add_argument("--migration", help=f"Specific migration to {verb}.", dest="migration_id")
+    add_database_arguments(parser)
+    parser.add_argument(
+        "--interactive",
+        action=argparse.BooleanOptionalAction,
+        help="Confirm all changes.",
+        default=True,
+    )
