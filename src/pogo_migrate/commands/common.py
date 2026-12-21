@@ -9,6 +9,7 @@ import sys
 import typing as t
 
 import dotenv
+from pogo_core.error import BadMigrationError
 from pogo_core.migration import Migration, applied_order, topological_sort
 from pogo_core.util import sql
 
@@ -69,13 +70,19 @@ def read_local_migrations(location: Path) -> list[Migration]:
 
 @contextlib.contextmanager
 def report_errors(context: Context) -> t.Generator[None]:
-    """Report an unexpected error as a message and exit code 1, rather than a traceback."""
+    """Report an unexpected error as a message and exit code 1, rather than a traceback.
+
+    A migration that failed to apply or roll back is reported with the error that caused it, such as the database's.
+    """
     try:
         yield
     except SystemExit:
         raise
     except Exception as e:
-        context.exception(str(e))
+        message = str(e)
+        if isinstance(e, BadMigrationError) and e.__cause__ is not None:
+            message = f"{message}: {type(e.__cause__).__name__}: {e.__cause__}"
+        context.exception(message)
         raise SystemExit(1) from e
 
 
