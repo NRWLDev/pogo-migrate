@@ -11,7 +11,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from textwrap import dedent
 
-from pogo_core.definition import find_definition
+from pogo_core.definition import find_definition, find_dropped_definition
 from pogo_core.migration import Migration, find_heads
 
 from pogo_migrate.commands.common import (
@@ -169,7 +169,8 @@ def _creates(definitions: list[Definition], comment: str) -> list[str]:
     for definition in definitions:
         if lines:
             lines.append("")
-        lines.append(comment.format(name=definition.name, migration=definition.migration.id))
+        dropped_in = definition.dropped_in.id if definition.dropped_in else None
+        lines.append(comment.format(name=definition.name, migration=definition.migration.id, dropped_in=dropped_in))
         lines.append(_terminated(definition.statement))
         if definition.indexes:
             lines.append("")
@@ -203,16 +204,31 @@ def render_drop(*, message: str, depends: list[str], definitions: list[Definitio
     return _render_sql(message=message, depends=depends, apply=_drops(definitions), rollback=rollback)
 
 
+def render_restore(*, message: str, depends: list[str], definitions: list[Definition]) -> str:
+    """Render a sql migration restoring dropped views: the apply recreates a copy of each definition as it was when
+    dropped, to edit, the rollback drops them again.
+    """
+    apply = _creates(
+        definitions,
+        "-- {name}, as defined in {migration} and dropped in {dropped_in}: edit to change it.",
+    )
+    return _render_sql(message=message, depends=depends, apply=apply, rollback=_drops(definitions))
+
+
 async def find_definitions(
     config: Config,
     names: list[str],
     *,
     database: str | None,
     schema_name: str,
+    dropped: bool = False,
 ) -> list[Definition]:
-    """Find the current definition of each object, in migrations ordered as they were applied."""
+    """Find the current definition of each object, or with `dropped` the one it was dropped with, in migrations
+    ordered as they were applied.
+    """
     migrations, _ = await ordered_migrations(config, database=database, schema_name=schema_name)
-    return [find_definition(migrations, name, schema_name=schema_name) for name in names]
+    find = find_dropped_definition if dropped else find_definition
+    return [find(migrations, name, schema_name=schema_name) for name in names]
 
 
 def new(  # noqa: PLR0913
@@ -222,6 +238,7 @@ def new(  # noqa: PLR0913
     py_: bool = False,
     replace: list[str] | None = None,
     drop: list[str] | None = None,
+    restore: list[str] | None = None,
     database: str | None = None,
     schema: str | None = None,
     verbose: int = 0,
@@ -231,7 +248,9 @@ def new(  # noqa: PLR0913
     With `replace`, a sql migration redefining those views or materialized views: the apply drops each one and its
     indexes and recreates them from a copy of the current definition to edit; the rollback restores the current
     definition. With `drop`, a sql migration dropping them and their indexes, whose rollback restores the current
-    definition. If database location is configured, the current definition is the latest one applied.
+    definition. With `restore`, a sql migration recreating dropped ones from a copy of the definition they were
+    dropped with, to edit, whose rollback drops them again. If database location is configured, the current definition
+    is the latest one applied.
     """
     context = Context(verbose)
 
@@ -240,12 +259,25 @@ def new(  # noqa: PLR0913
 
         heads = find_heads(read_local_migrations(config.migrations))
         depends = sorted(m.id for m in heads)
-        if names := replace or drop:
+        views = [
+            ("--replace", replace, render_replace),
+            ("--drop", drop, render_drop),
+            ("--restore", restore, render_restore),
+        ]
+        if selected := [(flag, names, render_sql) for flag, names, render_sql in views if names]:
+            # The command line accepts one of them; called directly, the first given wins.
+            flag, names, render_sql = selected[0]
             if py_:
-                msg = f"{'--replace' if replace else '--drop'} generates a sql migration, it can not be used with --py."
+                msg = f"{flag} generates a sql migration, it can not be used with --py."
                 raise ValueError(msg)
             definitions = asyncio.run(
-                find_definitions(config, names, database=database, schema_name=schema or config.schema),
+                find_definitions(
+                    config,
+                    names,
+                    database=database,
+                    schema_name=schema or config.schema,
+                    dropped=flag == "--restore",
+                ),
             )
             for definition in definitions:
                 if definition.python_mentions:
@@ -253,7 +285,6 @@ def new(  # noqa: PLR0913
                     context.error(
                         f"Python migrations since {definition.name} was defined mention it, check them by hand: {ids}",
                     )
-            render_sql = render_replace if replace else render_drop
             content = render_sql(message=message_, depends=depends, definitions=definitions)
         else:
             content = render(message=message_, depends=depends, py=py_)
@@ -306,6 +337,15 @@ def arguments(parser: argparse.ArgumentParser) -> None:
         metavar="NAME",
         help=(
             "Drop an existing view or materialized view, recreating its current definition on rollback (repeat for "
+            "several, dependencies first)."
+        ),
+    )
+    views.add_argument(
+        "--restore",
+        action="append",
+        metavar="NAME",
+        help=(
+            "Recreate a dropped view or materialized view from the definition it was dropped with (repeat for "
             "several, dependencies first)."
         ),
     )
