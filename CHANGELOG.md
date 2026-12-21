@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.5.2 - 2026-12-21
+
+### Documentation
+
+- Document applying a plugin's migrations directly with migrate.apply [#83](https://github.com/NRWLDev/pogo-migrate/issues/83) [[40218af](https://github.com/NRWLDev/pogo-migrate/commit/40218af938eb08529f9c0b01b57e3fec3dcad4f4)]
+
+### Features and Improvements
+
+- Restore dropped views with pogo new --restore [#90](https://github.com/NRWLDev/pogo-migrate/issues/90) [[c4f1574](https://github.com/NRWLDev/pogo-migrate/commit/c4f1574defcde6bda0e2332fa725fcd8afa59eb6)]
+- Drop views with pogo new --drop [#86](https://github.com/NRWLDev/pogo-migrate/issues/86) [[7d8e2e7](https://github.com/NRWLDev/pogo-migrate/commit/7d8e2e7c3dff0c0d93ebc216046e6c8a62554898)]
+- Redefine views with pogo new --replace [#85](https://github.com/NRWLDev/pogo-migrate/issues/85) [[11fc1bf](https://github.com/NRWLDev/pogo-migrate/commit/11fc1bfa3d9d4f696dc15faa890fe1183e9f53ce)]
+- Search migrations for text with pogo search [#8](https://github.com/NRWLDev/pogo-migrate/issues/8) [#53](https://github.com/NRWLDev/pogo-migrate/issues/53) [[ce0858c](https://github.com/NRWLDev/pogo-migrate/commit/ce0858c4e0023ed470d627e1977950f7c42579e0)]
+
 ## v0.5.1 - 2026-12-19
 
 ### Refactor
