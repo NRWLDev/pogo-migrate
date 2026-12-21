@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import contextlib
 import shlex
 import subprocess
@@ -10,13 +11,24 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from textwrap import dedent
 
+from pogo_core.definition import find_definition
 from pogo_core.migration import Migration, find_heads
 
-from pogo_migrate.commands.common import Command, load, prompt, read_local_migrations, report_errors
+from pogo_migrate.commands.common import (
+    Command,
+    add_database_arguments,
+    load,
+    ordered_migrations,
+    prompt,
+    read_local_migrations,
+    report_errors,
+)
 from pogo_migrate.context import Context
 from pogo_migrate.util import get_editor, make_file
 
 if t.TYPE_CHECKING:
+    from pogo_core.definition import Definition
+
     from pogo_migrate.config import Config
 
 tempfile_prefix = "_tmp_pogonew"
@@ -136,21 +148,99 @@ def render(*, message: str, depends: list[str], py: bool) -> str:
     return migration_sql_template.format(message=message_, depends=depends_)
 
 
-def new(
+def _terminated(statement: str) -> str:
+    statement = statement.rstrip()
+    return statement if statement.endswith(";") else f"{statement};"
+
+
+def _drops(definitions: list[Definition]) -> list[str]:
+    """Drop the objects, dependants first (the reverse of the order given), each after its named indexes."""
+    lines = []
+    for definition in reversed(definitions):
+        schema = definition.name.rsplit(".", 1)[0]
+        lines.extend(f"DROP INDEX {schema}.{index.name};" for index in definition.indexes if index.name)
+        lines.append(f"DROP {definition.kind.upper()} {definition.name};")
+    return lines
+
+
+def _creates(definitions: list[Definition], comment: str) -> list[str]:
+    """Create the objects in the order given, each followed by its indexes."""
+    lines = []
+    for definition in definitions:
+        lines.extend(["", comment.format(name=definition.name, migration=definition.migration.id)])
+        lines.append(_terminated(definition.statement))
+        if definition.indexes:
+            lines.append("")
+            lines.extend(_terminated(index.statement) for index in definition.indexes)
+    return lines
+
+
+def render_replace(*, message: str, depends: list[str], definitions: list[Definition]) -> str:
+    """Render a sql migration replacing views: the apply recreates a copy of each definition to edit, the rollback
+    restores them as they are.
+    """
+    apply = [
+        *_drops(definitions),
+        *_creates(definitions, "-- {name}, as defined in {migration}: edit to redefine it."),
+    ]
+    rollback = [*_drops(definitions), *_creates(definitions, "-- {name}, as defined in {migration}.")]
+    header = render(message=message, depends=depends, py=False).split("-- migrate: apply")[0]
+    return "".join(
+        [header, "-- migrate: apply\n", "\n".join(apply), "\n\n-- migrate: rollback\n", "\n".join(rollback), "\n"],
+    )
+
+
+async def find_definitions(
+    config: Config,
+    names: list[str],
+    *,
+    database: str | None,
+    schema_name: str,
+) -> list[Definition]:
+    """Find the current definition of each object, in migrations ordered as they were applied."""
+    migrations, _ = await ordered_migrations(config, database=database, schema_name=schema_name)
+    return [find_definition(migrations, name, schema_name=schema_name) for name in names]
+
+
+def new(  # noqa: PLR0913
     *,
     message_: str = "",
     interactive: bool = True,
     py_: bool = False,
+    replace: list[str] | None = None,
+    database: str | None = None,
+    schema: str | None = None,
     verbose: int = 0,
 ) -> None:
-    """Generate a new migration."""
+    """Generate a new migration.
+
+    With `replace`, a sql migration redefining those views or materialized views: the apply drops each one and its
+    indexes and recreates them from a copy of the current definition to edit; the rollback restores the current
+    definition. If database location is configured, the current definition is the latest one applied.
+    """
     context = Context(verbose)
 
     with report_errors(context):
         config = load()
 
         heads = find_heads(read_local_migrations(config.migrations))
-        content = render(message=message_, depends=sorted(m.id for m in heads), py=py_)
+        depends = sorted(m.id for m in heads)
+        if replace:
+            if py_:
+                msg = "--replace generates a sql migration, it can not be used with --py."
+                raise ValueError(msg)
+            definitions = asyncio.run(
+                find_definitions(config, replace, database=database, schema_name=schema or config.schema),
+            )
+            for definition in definitions:
+                if definition.python_mentions:
+                    ids = ", ".join(m.id for m in definition.python_mentions)
+                    context.error(
+                        f"Python migrations since {definition.name} was defined mention it, check them by hand: {ids}",
+                    )
+            content = render_replace(message=message_, depends=depends, definitions=definitions)
+        else:
+            content = render(message=message_, depends=depends, py=py_)
         extension = ".py" if py_ else ".sql"
 
         if not interactive:
@@ -184,6 +274,16 @@ def arguments(parser: argparse.ArgumentParser) -> None:
         default=False,
         dest="py_",
     )
+    parser.add_argument(
+        "--replace",
+        action="append",
+        metavar="NAME",
+        help=(
+            "Redefine an existing view or materialized view, recreating it from its current definition (repeat for "
+            "several, dependencies first)."
+        ),
+    )
+    add_database_arguments(parser)
 
 
 COMMAND = Command("new", new, "Generate a new migration.", arguments)

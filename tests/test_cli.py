@@ -3540,3 +3540,163 @@ class TestSearch:
             monkeypatch.delenv("NO_COLOR", raising=False)
 
         assert search_command.use_colour(color) is expected
+
+
+class TestNewReplace:
+    @pytest.fixture
+    def views(self, migration_file_factory):
+        migration_file_factory(
+            "20210101_01_abcde-create-stats",
+            "sql",
+            dedent("""\
+            -- create stats
+            -- depends:
+
+            -- migrate: apply
+            CREATE MATERIALIZED VIEW stats AS
+                SELECT day, count(*) AS projects
+                FROM project
+                GROUP BY 1;
+
+            CREATE UNIQUE INDEX ix_stats_day ON stats (day);
+            CREATE INDEX ON stats (projects);
+
+            CREATE VIEW busy_days AS SELECT day FROM stats WHERE projects > 10;
+
+            -- migrate: rollback
+            DROP VIEW busy_days;
+            DROP MATERIALIZED VIEW stats;
+            """),
+        )
+
+    @pytest.fixture
+    def make_file(self, monkeypatch, cwd):
+        path = cwd / "new_file.sql"
+        monkeypatch.setattr(new_command, "make_file", mock.Mock(return_value=path))
+        return path
+
+    @pytest.mark.usefixtures("pyproject_no_database", "views")
+    def test_replace(self, cli_runner, make_file):
+        result = cli_runner.invoke(
+            ["new", "-m", "busier days", "--replace", "stats", "--replace", "public.busy_days", "--no-interactive"],
+        )
+
+        assert result.exit_code == 0, result.output
+        assert make_file.read_text() == dedent("""\
+        -- busier days
+        -- depends: 20210101_01_abcde-create-stats
+
+        -- migrate: apply
+        DROP VIEW public.busy_days;
+        DROP INDEX public.ix_stats_day;
+        DROP MATERIALIZED VIEW public.stats;
+
+        -- public.stats, as defined in 20210101_01_abcde-create-stats: edit to redefine it.
+        CREATE MATERIALIZED VIEW stats AS
+            SELECT day, count(*) AS projects
+            FROM project
+            GROUP BY 1;
+
+        CREATE UNIQUE INDEX ix_stats_day ON stats (day);
+        CREATE INDEX ON stats (projects);
+
+        -- public.busy_days, as defined in 20210101_01_abcde-create-stats: edit to redefine it.
+        CREATE VIEW busy_days AS SELECT day FROM stats WHERE projects > 10;
+
+        -- migrate: rollback
+        DROP VIEW public.busy_days;
+        DROP INDEX public.ix_stats_day;
+        DROP MATERIALIZED VIEW public.stats;
+
+        -- public.stats, as defined in 20210101_01_abcde-create-stats.
+        CREATE MATERIALIZED VIEW stats AS
+            SELECT day, count(*) AS projects
+            FROM project
+            GROUP BY 1;
+
+        CREATE UNIQUE INDEX ix_stats_day ON stats (day);
+        CREATE INDEX ON stats (projects);
+
+        -- public.busy_days, as defined in 20210101_01_abcde-create-stats.
+        CREATE VIEW busy_days AS SELECT day FROM stats WHERE projects > 10;
+        """)
+
+    @pytest.mark.usefixtures("pyproject", "views")
+    async def test_latest_applied_definition(self, cli_runner, make_file, migration_file_factory, db_session):
+        # An unapplied redefinition is still the current one: it will have run before the new migration does.
+        migration_file_factory(
+            "20210102_01_abcde-redefine-busy-days",
+            "sql",
+            dedent("""\
+            -- redefine busy days
+            -- depends: 20210101_01_abcde-create-stats
+
+            -- migrate: apply
+            CREATE OR REPLACE VIEW busy_days AS SELECT day FROM stats WHERE projects > 20
+
+            -- migrate: rollback
+            CREATE OR REPLACE VIEW busy_days AS SELECT day FROM stats WHERE projects > 10
+            """),
+        )
+        await sql.migration_applied(db_session, "20210101_01_abcde-create-stats", "hash", schema_name="public")
+
+        result = cli_runner.invoke(["new", "--replace", "busy_days", "--no-interactive"])
+
+        assert result.exit_code == 0, result.output
+        assert "-- public.busy_days, as defined in 20210102_01_abcde-redefine-busy-days.\n" in make_file.read_text()
+        assert (
+            "CREATE OR REPLACE VIEW busy_days AS SELECT day FROM stats WHERE projects > 20;\n" in make_file.read_text()
+        )
+
+    @pytest.mark.usefixtures("pyproject_no_database", "views")
+    def test_schema_override(self, cli_runner, make_file):
+        # The migrations run in the schema too, so their unqualified names resolve to it.
+        result = cli_runner.invoke(["new", "--replace", "stats", "--schema", "reporting", "--no-interactive"])
+
+        assert result.exit_code == 0, result.output
+        assert "DROP INDEX reporting.ix_stats_day;\nDROP MATERIALIZED VIEW reporting.stats;\n" in make_file.read_text()
+
+    @pytest.mark.usefixtures("pyproject_no_database", "views")
+    def test_not_found(self, cli_runner, make_file):
+        result = cli_runner.invoke(["new", "--replace", "missing", "--no-interactive"])
+
+        assert result.exit_code == 1, result.output
+        cli_runner.assert_output("No migration creates public.missing.")
+        assert not make_file.exists()
+
+    @pytest.mark.usefixtures("pyproject_no_database", "views")
+    def test_not_with_py(self, cli_runner, make_file):
+        result = cli_runner.invoke(["new", "--replace", "stats", "--py", "--no-interactive"])
+
+        assert result.exit_code == 1, result.output
+        cli_runner.assert_output("--replace generates a sql migration, it can not be used with --py.")
+        assert not make_file.exists()
+
+    @pytest.mark.usefixtures("pyproject_no_database", "views")
+    def test_python_mentions_reported(self, cli_runner, make_file, migration_file_factory):
+        migration_file_factory(
+            "20210102_01_abcde-refresh-stats",
+            "py",
+            dedent('''\
+            """refresh stats"""
+
+            __depends__ = ["20210101_01_abcde-create-stats"]
+
+
+            async def apply(db):
+                await db.execute("REFRESH MATERIALIZED VIEW stats")
+
+
+            async def rollback(db):
+                pass
+            '''),
+        )
+
+        result = cli_runner.invoke(["new", "--replace", "stats", "--no-interactive"])
+
+        assert result.exit_code == 0, result.output
+        cli_runner.assert_output(
+            "Python migrations since public.stats was defined mention it, check them by hand: "
+            "20210102_01_abcde-refresh-stats",
+        )
+        assert "-- depends: 20210102_01_abcde-refresh-stats\n" in make_file.read_text()

@@ -218,3 +218,7 @@ database_config = '{POGO_DATABASE}'
 
 [tool.pogo.squash]
 exclude = ["a"]
+
+[tool.uv.sources]
+# TODO(daniel): Remove once pogo-core is released with pogo_core.definition.
+pogo-core = { git = "https://github.com/NRWLDev/pogo-core", branch = "main" }
