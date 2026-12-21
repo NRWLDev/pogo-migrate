@@ -55,6 +55,8 @@ name = "package.pogo_module"
 ## Plugin detection
 
 While using the `pogo-migrate` cli, plugins will be automatically detected.
+`pogo rollback` rolls back only the project's migrations; roll back a plugin's
+with `pogo rollback --plugin NAME`.
 
 If you are using the `pogo-core` code interfaces to apply/rollback migrations,
 provide `include_plugins=True` to the apply/rollback/read_migrations functions.
@@ -92,6 +94,9 @@ await migrate.rollback(conn, MIGRATIONS, schema_name="auth")
 ```
 
 Rollback needs no plugin name: it removes migrations by schema and id.
+`pogo rollback --plugin NAME` rolls back a plugin's migrations this way, on a
+connection whose `search_path` is the plugin's schema (or the host project's
+when it has none).
 
 Applied this way, the migrations run with the connection's own `search_path`,
 and the plugin's schema is not created for them. Create the schema in the
