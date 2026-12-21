@@ -94,6 +94,9 @@ await migrate.rollback(conn, MIGRATIONS, schema_name="auth")
 ```
 
 Rollback needs no plugin name: it removes migrations by schema and id.
+`pogo rollback --plugin NAME` rolls back a plugin's migrations this way, on a
+connection whose `search_path` is the plugin's schema (or the host project's
+when it has none).
 
 Applied this way, the migrations run with the connection's own `search_path`,
 and the plugin's schema is not created for them. Create the schema in the
