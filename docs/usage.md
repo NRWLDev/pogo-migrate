@@ -49,6 +49,7 @@ Supported flags:
 - `--py` generate a python migration (defaults to `.sql`)
 - `--replace NAME` redefine an existing view or materialized view, see below.
 - `--drop NAME` drop an existing view or materialized view, see below.
+- `--restore NAME` recreate a dropped view or materialized view, see below.
 - `--no-interactive` skip the editor step and just write the migration template
   to the migrations directory.
 
@@ -146,8 +147,45 @@ CREATE UNIQUE INDEX ix_project_stats_day ON public.project_stats (day, month);
 ```
 
 Repeat `--drop` to drop several objects, dependencies first, as with
-`--replace`; the two can't be combined in one migration. It fails in the same
-cases as `--replace`.
+`--replace`; `--replace`, `--drop` and `--restore` can't be combined in one
+migration. It fails in the same cases as `--replace`.
+
+### Restoring a dropped view
+
+`pogo new --restore NAME` brings back a view or materialized view whose latest
+migration dropped it, from the definition it was dropped with: the last
+`CREATE [MATERIALIZED] VIEW` of `NAME` before the drop, and the indexes on it
+then (including those dropped just before it, in the same migration).
+
+- apply: recreates the view from a copy of that definition, for you to edit,
+  and its indexes.
+- rollback: drops the indexes and the view again.
+
+```bash
+$ pogo new -m "restore project stats" --restore public.project_stats
+```
+
+```sql
+-- restore project stats
+-- depends: 20240103_01_klmno-drop-project-stats
+
+-- migrate: apply
+-- public.project_stats, as defined in 20240102_01_fghij-project-stats-by-month and dropped in 20240103_01_klmno-drop-project-stats: edit to change it.
+CREATE MATERIALIZED VIEW public.project_stats AS
+    SELECT day, month, count(*) AS projects
+    FROM project
+    GROUP BY 1, 2;
+
+CREATE UNIQUE INDEX ix_project_stats_day ON public.project_stats (day, month);
+
+-- migrate: rollback
+DROP INDEX public.ix_project_stats_day;
+DROP MATERIALIZED VIEW public.project_stats;
+```
+
+Repeat `--restore` to restore several objects, dependencies first. It fails
+when the view was never created, or still exists (use `--replace` to redefine
+it), and otherwise in the same cases as `--replace`.
 
 ## Applying migrations
 

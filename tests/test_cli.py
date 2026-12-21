@@ -3775,3 +3775,77 @@ class TestNewDrop(NewViews):
         assert result.exit_code == 2  # noqa: PLR2004 argparse's usage error
         assert "argument --replace: not allowed with argument --drop" in cli_runner.err
         assert not make_file.exists()
+
+
+class TestNewRestore(NewViews):
+    @pytest.fixture
+    def dropped(self, migration_file_factory):
+        migration_file_factory(
+            "20210102_01_abcde-drop-stats",
+            "sql",
+            dedent("""\
+            -- drop stats
+            -- depends: 20210101_01_abcde-create-stats
+
+            -- migrate: apply
+            DROP VIEW public.busy_days;
+            DROP INDEX public.ix_stats_day;
+            DROP MATERIALIZED VIEW public.stats;
+
+            -- migrate: rollback
+            """),
+        )
+
+    @pytest.mark.usefixtures("pyproject_no_database", "views", "dropped")
+    def test_restore(self, cli_runner, make_file):
+        result = cli_runner.invoke(
+            ["new", "-m", "restore stats", "--restore", "stats", "--restore", "public.busy_days", "--no-interactive"],
+        )
+
+        assert result.exit_code == 0, result.output
+        assert make_file.read_text() == dedent("""\
+        -- restore stats
+        -- depends: 20210102_01_abcde-drop-stats
+
+        -- migrate: apply
+        -- public.stats, as defined in 20210101_01_abcde-create-stats and dropped in 20210102_01_abcde-drop-stats: edit to change it.
+        CREATE MATERIALIZED VIEW stats AS
+            SELECT day, count(*) AS projects
+            FROM project
+            GROUP BY 1;
+
+        CREATE UNIQUE INDEX ix_stats_day ON stats (day);
+        CREATE INDEX ON stats (projects);
+
+        -- public.busy_days, as defined in 20210101_01_abcde-create-stats and dropped in 20210102_01_abcde-drop-stats: edit to change it.
+        CREATE VIEW busy_days AS SELECT day FROM stats WHERE projects > 10;
+
+        -- migrate: rollback
+        DROP VIEW public.busy_days;
+        DROP INDEX public.ix_stats_day;
+        DROP MATERIALIZED VIEW public.stats;
+        """)
+
+    @pytest.mark.usefixtures("pyproject_no_database", "views")
+    def test_not_dropped(self, cli_runner, make_file):
+        result = cli_runner.invoke(["new", "--restore", "stats", "--no-interactive"])
+
+        assert result.exit_code == 1, result.output
+        cli_runner.assert_output("public.stats was not dropped: it is defined in 20210101_01_abcde-create-stats.")
+        assert not make_file.exists()
+
+    @pytest.mark.usefixtures("pyproject_no_database", "views", "dropped")
+    def test_not_with_py(self, cli_runner, make_file):
+        result = cli_runner.invoke(["new", "--restore", "stats", "--py", "--no-interactive"])
+
+        assert result.exit_code == 1, result.output
+        cli_runner.assert_output("--restore generates a sql migration, it can not be used with --py.")
+        assert not make_file.exists()
+
+    @pytest.mark.usefixtures("pyproject_no_database", "views", "dropped")
+    def test_not_with_drop(self, cli_runner, make_file):
+        result = cli_runner.invoke(["new", "--restore", "stats", "--drop", "busy_days", "--no-interactive"])
+
+        assert result.exit_code == 2  # noqa: PLR2004 argparse's usage error
+        assert "argument --drop: not allowed with argument --restore" in cli_runner.err
+        assert not make_file.exists()
