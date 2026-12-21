@@ -9,12 +9,14 @@ import sys
 import typing as t
 
 import dotenv
-from pogo_core.migration import Migration, topological_sort
+from pogo_core.migration import Migration, applied_order, topological_sort
 from pogo_core.util import sql
 
+from pogo_migrate import exceptions
 from pogo_migrate.config import load_config
 
 if t.TYPE_CHECKING:
+    import datetime as dt
     from pathlib import Path
 
     import asyncpg
@@ -148,3 +150,32 @@ def add_mark_arguments(parser: argparse.ArgumentParser, *, verb: str) -> None:
         help="Confirm all changes.",
         default=True,
     )
+
+
+async def ordered_migrations(
+    config: Config,
+    *,
+    database: str | None,
+    schema_name: str,
+) -> tuple[list[Migration], dict[str, dt.datetime] | None]:
+    """Read the project's migrations in the order they were applied when a database is configured.
+
+    Applied migrations come first, in the order they were applied, then unapplied ones in dependency order; without a
+    database, all of them in dependency order. Returns the loaded migrations and, with a database, when each applied one
+    was applied (None without).
+    """
+    try:
+        connection_string = database_dsn(database, config)
+    except exceptions.InvalidConfigurationError:
+        connection_string = database
+
+    applied: dict[str, dt.datetime] | None = None
+    if connection_string:
+        async with connect(connection_string, schema_name=schema_name) as db:
+            migrations = await sql.read_migrations(config.migrations, db, schema_name=schema_name)
+            applied = await sql.get_applied_times(db, schema_name=schema_name)
+    else:
+        migrations = await sql.read_migrations(config.migrations, None, schema_name=schema_name)
+
+    ordered = topological_sort([m.load() for m in migrations])
+    return (ordered if applied is None else applied_order(ordered, applied)), applied

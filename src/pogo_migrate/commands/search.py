@@ -8,19 +8,12 @@ import sys
 import typing as t
 
 from pogo_core import search as search_
-from pogo_core.migration import applied_order, topological_sort
-from pogo_core.util import sql
 
-from pogo_migrate import exceptions
-from pogo_migrate.commands.common import Command, add_database_arguments, connect, database_dsn, load, report_errors
+from pogo_migrate.commands.common import Command, add_database_arguments, load, ordered_migrations, report_errors
 from pogo_migrate.context import Context
 
 if t.TYPE_CHECKING:
     import datetime as dt
-
-    from pogo_core.migration import Migration
-
-    from pogo_migrate.config import Config
 
 BOLD = "\033[1m"
 CYAN = "\033[36m"
@@ -91,35 +84,6 @@ def render(
     return output
 
 
-async def ordered_migrations(
-    config: Config,
-    *,
-    database: str | None,
-    schema_name: str,
-    context: Context,
-) -> tuple[list[Migration], dict[str, dt.datetime] | None]:
-    """Read the project's migrations in the order they were applied when a database is configured.
-
-    Returns the migrations and, with a database, when each applied one was applied.
-    """
-    try:
-        connection_string = database_dsn(database, config)
-    except exceptions.InvalidConfigurationError:
-        connection_string = database
-
-    applied: dict[str, dt.datetime] | None = None
-    if connection_string:
-        async with connect(connection_string, schema_name=schema_name) as db:
-            migrations = await sql.read_migrations(config.migrations, db, schema_name=schema_name)
-            applied = await sql.get_applied_times(db, schema_name=schema_name)
-    else:
-        context.warn("Database connection can not be established, migration status can not be determined.")
-        migrations = await sql.read_migrations(config.migrations, None, schema_name=schema_name)
-
-    ordered = topological_sort([m.load() for m in migrations])
-    return (ordered if applied is None else applied_order(ordered, applied)), applied
-
-
 def show(  # noqa: PLR0913
     results: list[search_.Result],
     pattern: re.Pattern[str],
@@ -167,12 +131,9 @@ def search(  # noqa: PLR0913
 
     async def search_migrations() -> None:
         config = load()
-        migrations, applied = await ordered_migrations(
-            config,
-            database=database,
-            schema_name=schema or config.schema,
-            context=context,
-        )
+        migrations, applied = await ordered_migrations(config, database=database, schema_name=schema or config.schema)
+        if applied is None:
+            context.warn("Database connection can not be established, migration status can not be determined.")
 
         try:
             compiled = search_.compile_pattern(pattern, regex=regex, ignore_case=ignore_case)

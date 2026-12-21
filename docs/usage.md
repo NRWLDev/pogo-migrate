@@ -47,12 +47,72 @@ file and open the file in your configured text editor (`vi` by default).
 Supported flags:
 
 - `--py` generate a python migration (defaults to `.sql`)
+- `--replace NAME` redefine an existing view or materialized view, see below.
 - `--no-interactive` skip the editor step and just write the migration template
   to the migrations directory.
 
 ```bash
 $ pogo new -m "a descriptive message"
 ```
+
+### Replacing a view
+
+Changing a view or materialized view means dropping and recreating it, with a
+rollback that restores the current definition. `pogo new --replace NAME` finds
+that definition for you: the latest `CREATE [MATERIALIZED] VIEW` of `NAME` in
+the project's migrations, and the indexes created on it since that haven't been
+dropped. The migration it writes:
+
+- apply: drops the indexes and the view, then recreates the view from a copy of
+  the current definition, for you to edit, and recreates the indexes.
+- rollback: drops them in the same way, then recreates the current definition
+  and its indexes unchanged.
+
+```bash
+$ pogo new -m "project stats by week" --replace public.project_stats
+```
+
+```sql
+-- project stats by week
+-- depends: 20240102_01_fghij-project-stats-by-month
+
+-- migrate: apply
+DROP INDEX public.ix_project_stats_day;
+DROP MATERIALIZED VIEW public.project_stats;
+
+-- public.project_stats, as defined in 20240102_01_fghij-project-stats-by-month: edit to redefine it.
+CREATE MATERIALIZED VIEW public.project_stats AS
+    SELECT day, month, count(*) AS projects
+    FROM project
+    GROUP BY 1, 2;
+
+CREATE UNIQUE INDEX ix_project_stats_day ON public.project_stats (day, month);
+
+-- migrate: rollback
+DROP INDEX public.ix_project_stats_day;
+DROP MATERIALIZED VIEW public.project_stats;
+
+-- public.project_stats, as defined in 20240102_01_fghij-project-stats-by-month.
+CREATE MATERIALIZED VIEW public.project_stats AS
+    SELECT day, month, count(*) AS projects
+    FROM project
+    GROUP BY 1, 2;
+
+CREATE UNIQUE INDEX ix_project_stats_day ON public.project_stats (day, month);
+```
+
+Names are matched whatever their case, quoting or qualification; unqualified
+names resolve to the project's schema (or `--schema`). Repeat `--replace` to
+replace several objects in one migration, dependencies first: they are dropped
+in reverse order and created in the order given. If a database is configured
+(or given with `-d`), migrations are read in the order they were applied, then
+unapplied ones, as `pogo search` lists them.
+
+Only sql migrations are read: python migrations that mention the view after its
+definition are listed, to check by hand. `--replace` fails, naming the
+migrations, when the view was dropped, was never created, or is defined in
+migrations that don't depend on each other (they must, to redefine the same
+object), and it can't be used with `--py`.
 
 ## Applying migrations
 
