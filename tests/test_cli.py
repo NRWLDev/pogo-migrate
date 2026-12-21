@@ -1117,7 +1117,7 @@ class TestApply(Base):
             dedent("""\
             Applying 20210101_01_rando-commit
             Applying 20210101_02_rando-commit
-            Failed to apply 20210101_02_rando-commit
+            Failed to apply 20210101_02_rando-commit: PostgresSyntaxError: syntax error at or near ";"
             """),
         )
 
@@ -1459,7 +1459,7 @@ class TestRollback(Base):
         cli_runner.assert_output(
             dedent("""\
             Rolling back 20210101_01_rando-commit
-            Failed to rollback 20210101_01_rando-commit
+            Failed to rollback 20210101_01_rando-commit: UndefinedTableError: table "table_three" does not exist
             """),
         )
 
