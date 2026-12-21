@@ -1990,14 +1990,54 @@ class TestPlugins:
         assert await self.recorded(db_session) == [("20250101_01_rando-plugin", "owned", "owner")]
 
     @pytest.mark.usefixtures("pyproject")
-    async def test_rollback_plugins(self, cli_runner, db_session):
-        await sql.migration_applied(db_session, "20210101_01_rando-commit", "hash", schema_name="public")
+    async def test_rollback_plugin(self, cli_runner, db_session, cwd):
+        # Unqualified names resolve to the plugin's schema.
+        (cwd / "plugin_migrations" / "20250101_01_rando-plugin.sql").write_text(
+            "-- plugin\n-- depends:\n\n-- migrate: apply\n-- migrate: rollback\nDROP TABLE marker;\n",
+        )
+        await db_session.execute("CREATE SCHEMA owned; CREATE TABLE owned.marker()")
+        # The plugin's latest migration, though a project migration was applied after it.
         await sql.migration_applied(db_session, "20250101_01_rando-plugin", "hash", schema_name="owned", plugin="owner")
+        await sql.migration_applied(db_session, "20210101_01_rando-commit", "hash", schema_name="public")
 
-        result = cli_runner.invoke(["rollback", "--all", "--plugins"])
+        result = cli_runner.invoke(["rollback", "--plugin", "owner", "-v"])
 
         assert result.exit_code == 0, result.output
-        assert await self.recorded(db_session) == []
+        cli_runner.assert_output("Rolling back 20250101_01_rando-plugin\n")
+        assert await self.recorded(db_session) == [("20210101_01_rando-commit", "public", "")]
+        assert not await db_session.fetchval("SELECT to_regclass('owned.marker')")
+
+    @pytest.mark.usefixtures("pyproject")
+    def test_rollback_unknown_plugin(self, cli_runner):
+        result = cli_runner.invoke(["rollback", "--plugin", "other"])
+
+        assert result.exit_code == 1, result.output
+        cli_runner.assert_output("No plugin named other, installed plugins: owner.")
+
+    @pytest.mark.usefixtures("pyproject")
+    async def test_rollback_plugin_drops_its_schema(self, cli_runner, db_session):
+        await db_session.execute("CREATE SCHEMA owned")
+        await sql.migration_applied(db_session, "20250101_01_rando-plugin", "hash", schema_name="owned", plugin="owner")
+        await sql.migration_applied(db_session, "20210101_01_rando-commit", "hash", schema_name="public")
+
+        result = cli_runner.invoke(["rollback", "--all", "--plugin", "owner", "--drop-schema"])
+
+        assert result.exit_code == 0, result.output
+        assert not await db_session.fetchval("SELECT count(*) FROM pg_namespace WHERE nspname = 'owned'")
+        assert await self.recorded(db_session) == [("20210101_01_rando-commit", "public", "")]
+
+    @pytest.mark.usefixtures("pyproject")
+    async def test_rollback_plugin_without_schema_keeps_project_schema(self, cli_runner, monkeypatch, cwd):
+        monkeypatch.setattr(
+            plugins,
+            "discover_migrations",
+            mock.Mock(return_value=[("shared", plugins.Plugin(cwd / "plugin_migrations"))]),
+        )
+
+        result = cli_runner.invoke(["rollback", "--all", "--plugin", "shared", "--drop-schema"])
+
+        assert result.exit_code == 1, result.output
+        cli_runner.assert_output("shared has no schema of its own to drop.")
 
 
 class TestUnMark:
