@@ -303,12 +303,16 @@ wheels = [
 
 [[package]]
 name = "pogo-core"
-version = "0.2.3"
-source = { git = "https://github.com/NRWLDev/pogo-core?branch=main#ac288613a0a7273f8f9dddcb614a615dcd93303a" }
+version = "0.2.4"
+source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "asyncpg" },
     { name = "sqlglot" },
     { name = "sqlparse" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/01/74/da1672c70e8fd84c1c1a71340a2738b6781ba3e2e2837d83fe2739233d52/pogo_core-0.2.4.tar.gz", hash = "sha256:2968c6596cab9c7e76c599ec99a67f7d8266dbe9d1ca6ada0bc5b1cc7732a8df", size = 75257, upload-time = "2026-12-21T09:46:53.366Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/bd/28/556fb7ccaedae0c2dc08d2457cafc9fecb87937cc6dbcdce26e9978172e6/pogo_core-0.2.4-py3-none-any.whl", hash = "sha256:72a6cf1359b572a638c4da2036b97d0186ef0af91ba708010076f38b1fa6326a", size = 21692, upload-time = "2026-12-21T09:46:52.471Z" },
 ]
 
 [[package]]
@@ -342,7 +346,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "pogo-core", git = "https://github.com/NRWLDev/pogo-core?branch=main" },
+    { name = "pogo-core", specifier = ">=0.2.4" },
     { name = "python-dotenv", specifier = ">=1.0.0" },
     { name = "sqlglot", specifier = ">=25.19" },
     { name = "sqlparse", specifier = ">=0.5.2" },

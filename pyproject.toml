@@ -30,7 +30,7 @@ classifiers = [
 ]
 
 dependencies = [
-    "pogo-core >= 0.2.3",
+    "pogo-core >= 0.2.4",
     "sqlparse >= 0.5.2",
     "tabulate >= 0.9.0",
     "python-dotenv >= 1.0.0",
@@ -218,7 +218,3 @@ database_config = '{POGO_DATABASE}'
 
 [tool.pogo.squash]
 exclude = ["a"]
-
-[tool.uv.sources]
-# TODO(daniel): Remove once pogo-core is released with pogo_core.definition.
-pogo-core = { git = "https://github.com/NRWLDev/pogo-core", branch = "main" }
