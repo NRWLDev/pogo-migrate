@@ -3542,7 +3542,9 @@ class TestSearch:
         assert search_command.use_colour(color) is expected
 
 
-class TestNewReplace:
+class NewViews:
+    """Migrations defining views, for the `pogo new` flags that find their definitions."""
+
     @pytest.fixture
     def views(self, migration_file_factory):
         migration_file_factory(
@@ -3575,6 +3577,8 @@ class TestNewReplace:
         monkeypatch.setattr(new_command, "make_file", mock.Mock(return_value=path))
         return path
 
+
+class TestNewReplace(NewViews):
     @pytest.mark.usefixtures("pyproject_no_database", "views")
     def test_replace(self, cli_runner, make_file):
         result = cli_runner.invoke(
@@ -3700,3 +3704,74 @@ class TestNewReplace:
             "20210102_01_abcde-refresh-stats",
         )
         assert "-- depends: 20210102_01_abcde-refresh-stats\n" in make_file.read_text()
+
+
+class TestNewDrop(NewViews):
+    @pytest.mark.usefixtures("pyproject_no_database", "views")
+    def test_drop(self, cli_runner, make_file):
+        result = cli_runner.invoke(
+            ["new", "-m", "drop stats", "--drop", "stats", "--drop", "public.busy_days", "--no-interactive"],
+        )
+
+        assert result.exit_code == 0, result.output
+        assert make_file.read_text() == dedent("""\
+        -- drop stats
+        -- depends: 20210101_01_abcde-create-stats
+
+        -- migrate: apply
+        DROP VIEW public.busy_days;
+        DROP INDEX public.ix_stats_day;
+        DROP MATERIALIZED VIEW public.stats;
+
+        -- migrate: rollback
+        -- public.stats, as defined in 20210101_01_abcde-create-stats.
+        CREATE MATERIALIZED VIEW stats AS
+            SELECT day, count(*) AS projects
+            FROM project
+            GROUP BY 1;
+
+        CREATE UNIQUE INDEX ix_stats_day ON stats (day);
+        CREATE INDEX ON stats (projects);
+
+        -- public.busy_days, as defined in 20210101_01_abcde-create-stats.
+        CREATE VIEW busy_days AS SELECT day FROM stats WHERE projects > 10;
+        """)
+
+    @pytest.mark.usefixtures("pyproject_no_database", "views")
+    def test_already_dropped(self, cli_runner, make_file, migration_file_factory):
+        migration_file_factory(
+            "20210102_01_abcde-drop-busy-days",
+            "sql",
+            dedent("""\
+            -- drop busy days
+            -- depends: 20210101_01_abcde-create-stats
+
+            -- migrate: apply
+            DROP VIEW busy_days;
+
+            -- migrate: rollback
+            CREATE VIEW busy_days AS SELECT day FROM stats WHERE projects > 10;
+            """),
+        )
+
+        result = cli_runner.invoke(["new", "--drop", "busy_days", "--no-interactive"])
+
+        assert result.exit_code == 1, result.output
+        cli_runner.assert_output("public.busy_days was dropped in 20210102_01_abcde-drop-busy-days.")
+        assert not make_file.exists()
+
+    @pytest.mark.usefixtures("pyproject_no_database", "views")
+    def test_not_with_py(self, cli_runner, make_file):
+        result = cli_runner.invoke(["new", "--drop", "stats", "--py", "--no-interactive"])
+
+        assert result.exit_code == 1, result.output
+        cli_runner.assert_output("--drop generates a sql migration, it can not be used with --py.")
+        assert not make_file.exists()
+
+    @pytest.mark.usefixtures("pyproject_no_database", "views")
+    def test_not_with_replace(self, cli_runner, make_file):
+        result = cli_runner.invoke(["new", "--drop", "busy_days", "--replace", "stats", "--no-interactive"])
+
+        assert result.exit_code == 2  # noqa: PLR2004 argparse's usage error
+        assert "argument --replace: not allowed with argument --drop" in cli_runner.err
+        assert not make_file.exists()

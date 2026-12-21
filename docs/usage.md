@@ -48,6 +48,7 @@ Supported flags:
 
 - `--py` generate a python migration (defaults to `.sql`)
 - `--replace NAME` redefine an existing view or materialized view, see below.
+- `--drop NAME` drop an existing view or materialized view, see below.
 - `--no-interactive` skip the editor step and just write the migration template
   to the migrations directory.
 
@@ -113,6 +114,40 @@ definition are listed, to check by hand. `--replace` fails, naming the
 migrations, when the view was dropped, was never created, or is defined in
 migrations that don't depend on each other (they must, to redefine the same
 object), and it can't be used with `--py`.
+
+### Dropping a view
+
+`pogo new --drop NAME` writes the migration dropping a view or materialized
+view, using the same lookup as `--replace`:
+
+- apply: drops the indexes and the view.
+- rollback: recreates the current definition and its indexes.
+
+```bash
+$ pogo new -m "drop project stats" --drop public.project_stats
+```
+
+```sql
+-- drop project stats
+-- depends: 20240102_01_fghij-project-stats-by-month
+
+-- migrate: apply
+DROP INDEX public.ix_project_stats_day;
+DROP MATERIALIZED VIEW public.project_stats;
+
+-- migrate: rollback
+-- public.project_stats, as defined in 20240102_01_fghij-project-stats-by-month.
+CREATE MATERIALIZED VIEW public.project_stats AS
+    SELECT day, month, count(*) AS projects
+    FROM project
+    GROUP BY 1, 2;
+
+CREATE UNIQUE INDEX ix_project_stats_day ON public.project_stats (day, month);
+```
+
+Repeat `--drop` to drop several objects, dependencies first, as with
+`--replace`; the two can't be combined in one migration. It fails in the same
+cases as `--replace`.
 
 ## Applying migrations
 
