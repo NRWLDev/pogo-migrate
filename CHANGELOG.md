@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.6.0 - 2026-12-21
+
+### Bug fixes
+
+- Show why a migration failed to apply or roll back [#88](https://github.com/NRWLDev/pogo-migrate/issues/88) [[963c22c](https://github.com/NRWLDev/pogo-migrate/commit/963c22c35e06c6d635fe86880e7ffe3d411b0f57)]
+
+### Features and Improvements
+
+- **Breaking** Roll back plugin migrations only with --plugin NAME [#89](https://github.com/NRWLDev/pogo-migrate/issues/89) [[3c0a200](https://github.com/NRWLDev/pogo-migrate/commit/3c0a2003084d4b910a04e0a9d8375d4fb309c6d7)]
+
 ## v0.5.2 - 2026-12-21
 
 ### Documentation
