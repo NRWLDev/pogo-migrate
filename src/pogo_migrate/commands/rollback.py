@@ -25,11 +25,15 @@ def rollback(  # noqa: PLR0913
     database: str | None = None,
     count: int = 1,
     all_: bool = False,
+    plugins: bool = False,
     schema: str | None = None,
     drop_schema: bool = False,
     verbose: int = 0,
 ) -> None:
-    """Rollback one or more migrations, or all of them with --all."""
+    """Rollback one or more migrations, or all of them with --all.
+
+    Only the project's own migrations are rolled back, unless `plugins` includes those of installed plugins.
+    """
     context = Context(verbose)
 
     async def rollback_() -> None:
@@ -42,7 +46,7 @@ def rollback(  # noqa: PLR0913
                 logger=context,
                 count=None if all_ else count,
                 schema_name=schema_name,
-                include_plugins=True,
+                include_plugins=plugins,
             )
 
             if drop_schema:
@@ -61,6 +65,11 @@ def arguments(parser: argparse.ArgumentParser) -> None:
     count = parser.add_mutually_exclusive_group()
     count.add_argument("-c", "--count", help="Number of migrations to rollback.", default=1, type=positive_int)
     count.add_argument("--all", help="Rollback all applied migrations.", action="store_true", dest="all_")
+    parser.add_argument(
+        "--plugins",
+        action="store_true",
+        help="Include installed plugins' migrations (left out by default).",
+    )
     parser.add_argument(
         "--drop-schema",
         action="store_true",

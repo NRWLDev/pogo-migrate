@@ -1978,6 +1978,27 @@ class TestPlugins:
         # ensure_pogo_sync takes the lock without a logger; the command passes its context.
         assert [len(c.args) for c in lock.call_args_list] == [1, 2]
 
+    @pytest.mark.usefixtures("pyproject")
+    async def test_rollback_leaves_plugins_out(self, cli_runner, db_session):
+        await sql.migration_applied(db_session, "20210101_01_rando-commit", "hash", schema_name="public")
+        await sql.migration_applied(db_session, "20250101_01_rando-plugin", "hash", schema_name="owned", plugin="owner")
+
+        result = cli_runner.invoke(["rollback", "--all", "-v"])
+
+        assert result.exit_code == 0, result.output
+        cli_runner.assert_output("Rolling back 20210101_01_rando-commit\n")
+        assert await self.recorded(db_session) == [("20250101_01_rando-plugin", "owned", "owner")]
+
+    @pytest.mark.usefixtures("pyproject")
+    async def test_rollback_plugins(self, cli_runner, db_session):
+        await sql.migration_applied(db_session, "20210101_01_rando-commit", "hash", schema_name="public")
+        await sql.migration_applied(db_session, "20250101_01_rando-plugin", "hash", schema_name="owned", plugin="owner")
+
+        result = cli_runner.invoke(["rollback", "--all", "--plugins"])
+
+        assert result.exit_code == 0, result.output
+        assert await self.recorded(db_session) == []
+
 
 class TestUnMark:
     @pytest.mark.usefixtures("migrations", "pyproject")

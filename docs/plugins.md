@@ -55,6 +55,7 @@ name = "package.pogo_module"
 ## Plugin detection
 
 While using the `pogo-migrate` cli, plugins will be automatically detected.
+`pogo rollback` leaves plugin migrations out unless given `--plugins`.
 
 If you are using the `pogo-core` code interfaces to apply/rollback migrations,
 provide `include_plugins=True` to the apply/rollback/read_migrations functions.

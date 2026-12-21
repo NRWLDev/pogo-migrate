@@ -227,12 +227,16 @@ confirm which ones to mark as applied.
 ## Rolling back migrations
 
 To rollback (applied) migrations, run `pogo rollback`. By default the most
-recently applied migration will be rolled back.
+recently applied migration will be rolled back. Only the project's own
+migrations are rolled back unless `--plugins` is given: a plugin's migrations
+are independent of the project's, so rolling them back is a separate step.
 
 Supported flags:
 
 - `-c, --count` number of migrations to rollback, at least 1. (defaults to `1`)
 - `--all` rollback all applied migrations (instead of `--count`).
+- `--plugins` include installed plugins' migrations, e.g. `--all --plugins` to
+  roll back everything.
 - `-d, --database` optional database dsn to connect to, if not provided will
   fall back to configuration.
 - `--dotenv, --no-dotenv` load environment from local `.env` file. (defaults to
