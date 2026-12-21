@@ -167,12 +167,21 @@ def _creates(definitions: list[Definition], comment: str) -> list[str]:
     """Create the objects in the order given, each followed by its indexes."""
     lines = []
     for definition in definitions:
-        lines.extend(["", comment.format(name=definition.name, migration=definition.migration.id)])
+        if lines:
+            lines.append("")
+        lines.append(comment.format(name=definition.name, migration=definition.migration.id))
         lines.append(_terminated(definition.statement))
         if definition.indexes:
             lines.append("")
             lines.extend(_terminated(index.statement) for index in definition.indexes)
     return lines
+
+
+def _render_sql(*, message: str, depends: list[str], apply: list[str], rollback: list[str]) -> str:
+    header = render(message=message, depends=depends, py=False).split("-- migrate: apply")[0]
+    return "".join(
+        [header, "-- migrate: apply\n", "\n".join(apply), "\n\n-- migrate: rollback\n", "\n".join(rollback), "\n"],
+    )
 
 
 def render_replace(*, message: str, depends: list[str], definitions: list[Definition]) -> str:
@@ -181,13 +190,17 @@ def render_replace(*, message: str, depends: list[str], definitions: list[Defini
     """
     apply = [
         *_drops(definitions),
+        "",
         *_creates(definitions, "-- {name}, as defined in {migration}: edit to redefine it."),
     ]
-    rollback = [*_drops(definitions), *_creates(definitions, "-- {name}, as defined in {migration}.")]
-    header = render(message=message, depends=depends, py=False).split("-- migrate: apply")[0]
-    return "".join(
-        [header, "-- migrate: apply\n", "\n".join(apply), "\n\n-- migrate: rollback\n", "\n".join(rollback), "\n"],
-    )
+    rollback = [*_drops(definitions), "", *_creates(definitions, "-- {name}, as defined in {migration}.")]
+    return _render_sql(message=message, depends=depends, apply=apply, rollback=rollback)
+
+
+def render_drop(*, message: str, depends: list[str], definitions: list[Definition]) -> str:
+    """Render a sql migration dropping views: the apply drops them, the rollback recreates them as they are."""
+    rollback = _creates(definitions, "-- {name}, as defined in {migration}.")
+    return _render_sql(message=message, depends=depends, apply=_drops(definitions), rollback=rollback)
 
 
 async def find_definitions(
@@ -208,6 +221,7 @@ def new(  # noqa: PLR0913
     interactive: bool = True,
     py_: bool = False,
     replace: list[str] | None = None,
+    drop: list[str] | None = None,
     database: str | None = None,
     schema: str | None = None,
     verbose: int = 0,
@@ -216,6 +230,7 @@ def new(  # noqa: PLR0913
 
     With `replace`, a sql migration redefining those views or materialized views: the apply drops each one and its
     indexes and recreates them from a copy of the current definition to edit; the rollback restores the current
+    definition. With `drop`, a sql migration dropping them and their indexes, whose rollback restores the current
     definition. If database location is configured, the current definition is the latest one applied.
     """
     context = Context(verbose)
@@ -225,12 +240,12 @@ def new(  # noqa: PLR0913
 
         heads = find_heads(read_local_migrations(config.migrations))
         depends = sorted(m.id for m in heads)
-        if replace:
+        if names := replace or drop:
             if py_:
-                msg = "--replace generates a sql migration, it can not be used with --py."
+                msg = f"{'--replace' if replace else '--drop'} generates a sql migration, it can not be used with --py."
                 raise ValueError(msg)
             definitions = asyncio.run(
-                find_definitions(config, replace, database=database, schema_name=schema or config.schema),
+                find_definitions(config, names, database=database, schema_name=schema or config.schema),
             )
             for definition in definitions:
                 if definition.python_mentions:
@@ -238,7 +253,8 @@ def new(  # noqa: PLR0913
                     context.error(
                         f"Python migrations since {definition.name} was defined mention it, check them by hand: {ids}",
                     )
-            content = render_replace(message=message_, depends=depends, definitions=definitions)
+            render_sql = render_replace if replace else render_drop
+            content = render_sql(message=message_, depends=depends, definitions=definitions)
         else:
             content = render(message=message_, depends=depends, py=py_)
         extension = ".py" if py_ else ".sql"
@@ -274,12 +290,22 @@ def arguments(parser: argparse.ArgumentParser) -> None:
         default=False,
         dest="py_",
     )
-    parser.add_argument(
+    views = parser.add_mutually_exclusive_group()
+    views.add_argument(
         "--replace",
         action="append",
         metavar="NAME",
         help=(
             "Redefine an existing view or materialized view, recreating it from its current definition (repeat for "
+            "several, dependencies first)."
+        ),
+    )
+    views.add_argument(
+        "--drop",
+        action="append",
+        metavar="NAME",
+        help=(
+            "Drop an existing view or materialized view, recreating its current definition on rollback (repeat for "
             "several, dependencies first)."
         ),
     )
